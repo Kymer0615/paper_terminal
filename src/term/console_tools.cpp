@@ -218,9 +218,8 @@ bool Console::save_cover(const uint8_t* data, size_t len, String& err) {
   return ok;
 }
 
-// "cover auto host:path": a picture another machine keeps up to date (a calendar, a photo of the
-// day ...) is fetched over SSH at power-off and becomes the cover. Any failure (no WiFi, host
-// down, timeout) keeps the previous cover.
+// "cover auto host:path": the picture at that path on a saved host is fetched over SSH at
+// power-off and becomes the cover. Any failure (no WiFi, host down, timeout) keeps the previous one.
 void Console::update_cover_auto() {
   String src = store::cover_auto();
   if (!src.length()) return;
