@@ -31,6 +31,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - [浏览器（web）](#浏览器web)
 - [文件、scp、命令历史](#文件scp命令历史)
 - [电源键、关机和封面](#电源键关机和封面)
+- [番茄钟](#番茄钟)
 - [锁](#锁)
 - [从源码编译](#从源码编译)
 - [已知限制和排错](#已知限制和排错)
@@ -47,6 +48,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - **自动横竖屏**（IMU），可锁定。
 - **Sixel 图片**：yazi、chafa、img2sixel、timg 等。
 - **剪贴板**：触摸选择复制、远端 OSC 52、Paste 键、`clip` 命令。
+- **番茄钟**：后台计时，显示在状态栏，阶段切换时蜂鸣；还有全屏计时页面。
 - **锁**：开机和锁屏时要输入 PIN 或密码，连续输错会被锁定一段时间。
 - full 版另有：**阅读器**（txt/md/epub/cbz/图片，PDF 由 SSH 主机渲染）、**文字浏览器**、`ping`/`nslookup`/`scp`/`wget`、microSD 卡**文件命令**、存在卡上的**命令历史**、自定义**关机封面**。
 
@@ -125,6 +127,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [城市 | detect | utc]           时区（交互式搜索，见下）
 date                               当前日期和时间
 statusbar [on|off]                 顶部状态栏：时间、SSH 主机、WiFi、电量
+pomo [start | pause | resume | skip | stop | show | set]   番茄钟，显示在状态栏（见“番茄钟”）
 lock [on | off | now | passcode | clear]   用 PIN 或密码锁屏（见“锁”）
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
@@ -297,6 +300,23 @@ date               当前日期、时间和时区
 - `cover auto myserver:~/cover.png`：每次 `poweroff` 时，设备会通过 SSH 从这台已保存主机的这个路径读取图片作为封面（最多约 15 秒）；读取失败就沿用上一张。那张图片怎么更新由你自己决定。`cover auto off` 关闭。按电源键关机也一样会更新（要先重新连 WiFi，所以稍慢一些）。
 - [锁](#锁)开着时，关机改为显示**锁屏封面**，并且跳过 `cover auto`，锁着的设备不会露出普通封面的内容。`cover lock <图片>` 或 `cover lock myserver:~/pic.jpg` 设置它（和封面一样存在闪存里，单独一个文件），`cover lock show` 预览，`cover lock off` 恢复默认卡片。锁关着时一切照旧。`cover` 会同时显示两者的状态。
 
+## 番茄钟
+
+```
+pomo                 状态、今天完成的个数和设置（也可以写 pomodoro）
+pomo start [分钟]    开始一个工作时段（默认 25 分钟；给了分钟数只对这一次有效）
+pomo pause | resume  暂停 | 继续
+pomo skip            立即结束当前阶段，进入下一个
+pomo stop            停止
+pomo show            全屏计时器
+pomo set 25 5 15 4   工作、短休息、长休息（分钟），每几个工作时段后长休息
+pomo sound on|off    每个阶段结束时蜂鸣（默认开）
+```
+
+- 计时在后台进行：控制台、SSH 会话里、锁屏后面都一样。状态栏显示阶段、剩余分钟和第几个时段，例如 `work 24m 2/4`。一个阶段结束后自动开始下一个：蜂鸣器响（工作结束 3 声高音，休息结束 2 声低音），状态栏上的框变黑 20 秒，控制台里打印一行提示。
+- `pomo show`：大号 `mm:ss`、进度条、结束时间和四个触摸按钮（Start/Pause/Resume、Skip、Stop、Close）。按键：空格暂停/继续，`s` 跳过，`x` 停止，`q` 或 Esc 关闭；关闭后计时继续。阶段切换时整屏闪一下。
+- 每天完成的工作时段按日期计数（存在 NVS）。计时本身只在内存里：关机或待机后停止。
+
 ## 锁
 
 用 PIN 或密码防止别人使用终端。锁开着时，每次开机都先要求输入，而且在连 WiFi 之前；输对之前控制台和 SSH 都不能用。在锁屏界面按电源键照样直接关机（显示锁屏封面）。
@@ -346,6 +366,7 @@ pio device monitor                 # USB 串口（日志、控制台镜像）
 | `PT_COVER` | 自定义关机封面 `cover`（`poweroff` 和默认卡片总是在） | — | 1 | 0 |
 | `PT_CLIPBOARD` | 剪贴板：触摸选择、OSC 52、Paste 键、`clip` | — | 1 | 1 |
 | `PT_LOCK` | 锁屏 `lock`、Lock 键、`cover lock`（需 `PT_COVER`） | — | 1 | 1 |
+| `PT_POMODORO` | 番茄钟 `pomo` | — | 1 | 1 |
 | `PT_FONTS_ALL` | 5 种字号；0 = 只有 12×24 和 16×32 | — | 1 | 0 |
 | `PT_BBQ20KBD` | BBQ20KBD I2C 键盘（源文件不在本仓库，见下） | — | 0 | 0 |
 | `PT_DEBUG` | 开发用命令 `bench`、`mirror` | — | 0 | 0 |

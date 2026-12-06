@@ -50,6 +50,13 @@ String last_boot();
 void set_last_boot(const String& s);
 int epd_period_ms();  // 0 = default
 void set_epd_period_ms(int ms);
+// Pomodoro (pomodoro.cpp): "work short long every sound", e.g. "25 5 15 4 1" ("" = defaults), and
+// the work sessions finished on one day (YYYYMMDD).
+String pomodoro();
+void set_pomodoro(const String& s);
+uint32_t pomo_day();
+int pomo_done();
+void set_pomo_done(uint32_t day, int n);
 bool bell();  // beep on BEL, default on
 void set_bell(bool on);
 int rotation();

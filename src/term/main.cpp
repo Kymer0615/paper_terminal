@@ -25,6 +25,7 @@
 #include "usblog.h"
 #include "touchkbd.h"
 #include "statusbar.h"
+#include "pomodoro.h"
 #include "clipboard.h"
 #include "view.h"
 #include "vt.h"
@@ -521,6 +522,9 @@ static void run_lock() {
       next_bar = millis() + 500;
       g_bar.tick("locked");
     }
+#if PT_POMODORO
+    pomo::tick();
+#endif
     g_lock.tick();
     g_view.tick();
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -584,6 +588,9 @@ static void ui_task(void*) {
     }
 #endif
     poll_imu();
+#if PT_POMODORO
+    pomo::tick();  // beeps / moves on when a phase ends; the bar below shows it
+#endif
     {  // status bar: checked twice a second, redrawn only when what it shows changed
       static uint32_t next_bar = 0;
       if ((int32_t)(millis() - next_bar) >= 0) {

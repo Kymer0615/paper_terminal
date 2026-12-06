@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Pomodoro timer (`PT_POMODORO`, on in both builds): `pomo start|pause|resume|skip|stop|show|set|sound`. Runs in the background (console, SSH, lock screen), shown in the status bar, beeps and inverts the bar at each phase change; `pomo show` is a full-screen timer with touch buttons; sessions finished per day are counted.
+- Setting a passcode asks for it again to confirm (a mismatch asks for both again, up to 3 times); `lock clear` removes the passcode.
 - Screen lock (`PT_LOCK`, on in both builds): `lock on|off|now|passcode|clear` with a PIN (4-16 digits, full-screen number pad) or a password (6-32 letters and digits, masked field above the touch keyboard). Asked for at every start before WiFi connects; Lock key on the Fn page; 5 free wrong attempts, then lockouts of 1, 5, 15 and 60 minutes that survive restarts and power cuts. Only a salted, iterated SHA-256 is stored.
 - `cover lock <picture> | show | off`: the power-off cover while the lock is on (`cover auto` is skipped then).
 - Fn page: every key on the third row is now 2 units wide to make room for Lock.

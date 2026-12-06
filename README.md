@@ -33,6 +33,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - [Browser (web)](#browser-web)
 - [Files, scp, command history](#files-scp-command-history)
 - [Power button, power off and cover](#power-button-power-off-and-cover)
+- [Pomodoro](#pomodoro)
 - [Lock](#lock)
 - [Building from source](#building-from-source)
 - [Known limitations and troubleshooting](#known-limitations-and-troubleshooting)
@@ -49,6 +50,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - **Automatic portrait/landscape** (IMU), can be locked.
 - **Sixel pictures**: yazi, chafa, img2sixel, timg and others.
 - **Clipboard**: touch selection, remote OSC 52, a Paste key, the `clip` command.
+- **Pomodoro**: a background timer in the status bar with a beep at each phase change, and a full-screen timer page.
 - **Lock**: a PIN or password asked for at start-up and whenever you lock the screen, with lockouts after repeated wrong attempts.
 - The full build adds: an **e-book reader** (txt/md/epub/cbz/pictures, PDF rendered by the SSH host), a **text web browser**, `ping`/`nslookup`/`scp`/`wget`, microSD **file commands**, **command history** stored on the card, and a custom **power-off cover**.
 
@@ -127,6 +129,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [city | detect | utc]           time zone (interactive search, see below)
 date                               current date and time
 statusbar [on|off]                 status bar at the top: time, SSH host, WiFi, battery
+pomo [start | pause | resume | skip | stop | show | set]   pomodoro timer in the status bar (see Pomodoro)
 lock [on | off | now | passcode | clear]   screen lock with a PIN or password (see Lock)
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
@@ -302,6 +305,23 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - `cover auto myserver:~/cover.png`: at every `poweroff` the device reads the picture at that path on the saved host (over SSH, at most about 15 s) and uses it as the cover; if that fails, the previous cover stays. Keep the picture there up to date however you like. `cover auto off` stops it. The power button does the same (it takes a little longer, as WiFi has to reconnect first).
 - While the [lock](#lock) is on, power off shows the **lock cover** instead and `cover auto` is skipped, so a locked device never shows the normal cover's content. `cover lock <picture>` or `cover lock myserver:~/pic.jpg` sets it (stored like the cover, in its own file), `cover lock show` previews it, `cover lock off` goes back to the default card. With the lock off, nothing changes. `cover` shows both.
 
+## Pomodoro
+
+```
+pomo                 state, today's count and the settings (pomodoro works too)
+pomo start [min]     start a work session (default 25 min; min: this session only)
+pomo pause | resume
+pomo skip            end the current phase now and go to the next
+pomo stop
+pomo show            full-screen timer
+pomo set 25 5 15 4   work, break, long break (minutes), long break after every N sessions
+pomo sound on|off    beep at the end of each phase (default on)
+```
+
+- The timer runs in the background, on the console, in an SSH session and behind the lock screen. The status bar shows the phase, minutes left and session, e.g. `work 24m 2/4`. When a phase ends, the next starts by itself: the buzzer beeps (3 high beeps when work ends, 2 lower ones when a break ends), the status bar box turns black for 20 seconds, and the console prints a line.
+- `pomo show`: big `mm:ss`, a progress bar, the end time and four touch buttons (Start/Pause/Resume, Skip, Stop, Close). Keys: space pauses or resumes, `s` skips, `x` stops, `q` or Esc closes; the timer keeps running after Close. The page flashes once when a phase changes.
+- Finished work sessions are counted per day (by the clock; NVS). The timer itself is kept in RAM only: power off or standby stops it.
+
 ## Lock
 
 A PIN or password keeps others out of the terminal. When the lock is on, the device asks for it at every start, before WiFi connects; the console and SSH are not available until it is entered. Pressing the power button on the lock screen still powers off (showing the lock cover).
@@ -351,6 +371,7 @@ Features are compile-time flags (`src/term/features.h`), set with `-D` in `platf
 | `PT_COVER` | custom power-off cover `cover` (`poweroff` and the default card are always present) | — | 1 | 0 |
 | `PT_CLIPBOARD` | clipboard: touch selection, OSC 52, Paste key, `clip` | — | 1 | 1 |
 | `PT_LOCK` | screen lock `lock`, the Lock key, `cover lock` (with `PT_COVER`) | — | 1 | 1 |
+| `PT_POMODORO` | pomodoro timer `pomo` | — | 1 | 1 |
 | `PT_FONTS_ALL` | 5 font sizes; 0 = only 12×24 and 16×32 | — | 1 | 0 |
 | `PT_BBQ20KBD` | BBQ20KBD I2C keyboard (source files not in this repository, see below) | — | 0 | 0 |
 | `PT_DEBUG` | developer commands `bench`, `mirror` | — | 0 | 0 |

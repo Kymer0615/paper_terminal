@@ -69,6 +69,11 @@ keypad read straight from the touch panel, or a masked field above the touch key
 `lock` command. While it is up, `main.cpp` runs only the lock screen's loop: the terminal is not
 drawn and no keys reach the console or the SSH session. At boot it comes before WiFi.
 
+`pomodoro.cpp` (`PT_POMODORO`) is a millis()-based timer. `pomo::tick()` runs on every pass of
+the UI loop, the lock screen's loop and the full-screen `pomo show` page. It plays the beeps and
+moves on to the next phase. The status bar puts `pomo::bar_text()` into its redraw signature, so
+it redraws once a minute. The console prints `pomo::take_message()` when no session is open.
+
 Persistent settings (WiFi, device key, hosts, known host keys, font, rotation, reader settings)
 are in NVS (`store.cpp`). Bookmarks and the cover pictures (`/cover.bin`, `/cover_lock.bin`) are
 files on LittleFS in the `spiffs` partition.

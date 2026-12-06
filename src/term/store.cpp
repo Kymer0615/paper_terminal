@@ -70,6 +70,14 @@ void set_cover_auto(const String& spec) {
   if (spec.length()) prefs.putString("coverauto", spec);
   else prefs.remove("coverauto");
 }
+String pomodoro() { return prefs.getString("pomo", ""); }
+void set_pomodoro(const String& s) { prefs.putString("pomo", s); }
+uint32_t pomo_day() { return prefs.getUInt("pomoday", 0); }
+int pomo_done() { return prefs.getUShort("pomon", 0); }
+void set_pomo_done(uint32_t day, int n) {
+  if (pomo_day() != day) prefs.putUInt("pomoday", day);
+  prefs.putUShort("pomon", (uint16_t)n);
+}
 bool statusbar() { return prefs.getBool("sbar", true); }
 void set_statusbar(bool on) { prefs.putBool("sbar", on); }
 String tz_name() { return prefs.getString("tzname", ""); }

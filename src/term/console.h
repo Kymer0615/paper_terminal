@@ -88,6 +88,11 @@ class Console : public SshUi {
   void cmd_tz(const std::vector<String>& a);
   void cmd_date(const std::vector<String>& a);
   void cmd_statusbar(const std::vector<String>& a);
+#if PT_POMODORO
+  // pomodoro.cpp
+  void cmd_pomodoro(const std::vector<String>& a);
+  void pomo_page();
+#endif
 #if PT_LOCK
   // lock.cpp
   void cmd_lock(const std::vector<String>& a);

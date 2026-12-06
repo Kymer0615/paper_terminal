@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <time.h>
 
+#include "pomodoro.h"
+
 namespace term {
 
 static int wifi_bars() {  // 0..4, -1 = not connected
@@ -20,8 +22,16 @@ static String clock_text() {
   return buf;
 }
 
+static String pomo_text() {
+#if PT_POMODORO
+  return pomo::bar_text() + (pomo::alerting() ? "!" : "");
+#else
+  return String();
+#endif
+}
+
 String StatusBar::signature() const {
-  return clock_text() + "|" + session_ + "|" + String(wifi_bars()) + "|" + String(battery_) + (charging_ ? "c" : "");
+  return pomo_text() + "|" + clock_text() + "|" + session_ + "|" + String(wifi_bars()) + "|" + String(battery_) + (charging_ ? "c" : "");
 }
 
 void StatusBar::tick(const String& session) {
@@ -54,6 +64,24 @@ void StatusBar::draw() {
   c.setFont(&fonts::FreeSans9pt7b);
   String who = session_.length() ? session_ : String("local");
   c.drawString(who.c_str(), x, cy);
+#if PT_POMODORO
+  String pt = pomo::bar_text();
+  if (pt.length()) {  // after the session; inverted for a while when a phase has just ended
+    x += c.textWidth(who.c_str()) + 14;
+    c.setFont(&fonts::FreeSansBold9pt7b);
+    int tw = c.textWidth(pt.c_str());
+    if (pomo::alerting()) {
+      c.fillRoundRect(x - 5, 2, tw + 10, H - 5, 4, black);
+      c.setTextColor(white);
+      c.drawString(pt.c_str(), x, cy);
+      c.setTextColor(black);
+    } else {
+      c.drawRoundRect(x - 5, 2, tw + 10, H - 5, 4, black);
+      c.drawString(pt.c_str(), x, cy);
+    }
+    c.setFont(&fonts::FreeSans9pt7b);
+  }
+#endif
   // right: battery, then WiFi to its left
   int rx = W - 8;
   if (battery_ >= 0) {

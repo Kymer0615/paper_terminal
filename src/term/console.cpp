@@ -21,6 +21,7 @@
 #include "reader.h"
 #endif
 #include "sdcard.h"
+#include "pomodoro.h"
 #include "store.h"
 #include "tzdb.h"
 #include "usblog.h"
@@ -216,6 +217,14 @@ void Console::poll() {
     }
     wifi_state_ = st;
   }
+#if PT_POMODORO
+  String pm = pomo::take_message();  // a phase ended: say so (in a session only the bar and the beep)
+  if (pm.length() && !ssh_->is_open()) {
+    vt_->print("\r\x1b[K");
+    vt_->printf("[pomodoro] %s\r\n", pm.c_str());
+    redraw_line();
+  }
+#endif
 }
 
 void Console::feed(const char* data, size_t len) {
@@ -439,6 +448,9 @@ void Console::run(const String& line) {
   else if (cmd == "tz") cmd_tz(a);
   else if (cmd == "date") cmd_date(a);
   else if (cmd == "statusbar") cmd_statusbar(a);
+#if PT_POMODORO
+  else if (cmd == "pomodoro" || cmd == "pomo") cmd_pomodoro(a);
+#endif
 #if PT_LOCK
   else if (cmd == "lock") cmd_lock(a);
 #endif
@@ -548,6 +560,9 @@ void Console::cmd_help() {
       "  tz [city | detect | utc]      time zone: interactive search, e.g. tz london / tz 上海\r\n"
       "  date                          current date and time\r\n"
       "  statusbar [on|off]            the bar at the top: time, host, WiFi, battery\r\n"
+#if PT_POMODORO
+      "  pomo [start [min] | pause | resume | skip | stop | show | set ...]   pomodoro timer (status bar)\r\n"
+#endif
 #if PT_LOCK
       "  lock [on | off | now | passcode | clear]   screen lock with a PIN or password (Fn page: Lock)\r\n"
 #endif
@@ -1101,6 +1116,9 @@ static const char* const kCommands[] = {
 #endif
 #if PT_VIEW
     "view",
+#endif
+#if PT_POMODORO
+    "pomo", "pomodoro",
 #endif
 #if PT_WEB
     "web",
