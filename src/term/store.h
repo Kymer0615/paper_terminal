@@ -89,6 +89,7 @@ int lock_fails();
 void set_lock_fails(int n);
 uint32_t lock_wait();
 void set_lock_wait(uint32_t s);
+void clear_lock_data();  // removes every lock key
 #endif
 
 std::vector<Host> hosts();

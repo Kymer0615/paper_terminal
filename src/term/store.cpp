@@ -146,6 +146,9 @@ uint32_t lock_wait() { return prefs.getUInt("lkwait", 0); }
 void set_lock_wait(uint32_t s) {
   if (lock_wait() != s) prefs.putUInt("lkwait", s);
 }
+void clear_lock_data() {
+  for (const char* k : {"lktype", "lkon", "lksalt", "lkhash", "lkrounds", "lkfail", "lkwait"}) prefs.remove(k);
+}
 #endif  // PT_LOCK
 
 // hosts: "name user host port [jump]"

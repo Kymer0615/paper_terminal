@@ -127,7 +127,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [city | detect | utc]           time zone (interactive search, see below)
 date                               current date and time
 statusbar [on|off]                 status bar at the top: time, SSH host, WiFi, battery
-lock [on | off | now | passcode]   screen lock with a PIN or password (see Lock)
+lock [on | off | now | passcode | clear]   screen lock with a PIN or password (see Lock)
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
@@ -311,10 +311,11 @@ lock                 state: on/off, PIN or password, wrong attempts, lockout tim
 lock on              turn it on (sets a passcode first if there is none)
 lock off             turn it off (asks for the passcode)
 lock passcode        change the passcode (asks for the current one first)
+lock clear           remove the passcode (lock off first; asks for it)
 lock now             lock the screen now (the Lock key on the Fn page does the same)
 ```
 
-- Two kinds of passcode: a **PIN** (4–16 digits) or a **password** (6–32 letters and digits, at least one letter). `lock on` and `lock passcode` ask for the kind, then the new passcode twice. Passcodes are never shown (one `*` per character), never typed on the command line and never stored in the command history.
+- Two kinds of passcode: a **PIN** (4–16 digits) or a **password** (6–32 letters and digits, at least one letter). `lock on` and `lock passcode` ask for the kind, then the new passcode twice (enter it, then confirm it; if the two differ you are asked again, up to 3 times). Passcodes are never shown (one `*` per character), never typed on the command line and never stored in the command history.
 - **PIN**: the lock screen is a large number pad (1–9, ⌫, 0, OK), in landscape and portrait. **Password**: a masked field above the touch keyboard. Keys from a computer over USB (`host/ptkeys.py`) work on both; Enter confirms, Backspace deletes.
 - **Lock** on the touch keyboard's Fn page locks the screen at once; when the lock is off, it starts `lock on` in the console. An SSH session stays open behind the lock screen and continues after unlocking.
 - **Wrong attempts**: 5 are free; then each wrong attempt locks the screen for 1 minute, then 5, then 15, then 60 minutes each. The lock screen shows the attempts left and a countdown. The count and the time left are kept in flash, so restarting or cutting the power does not reset them (the countdown only runs while the device is on). A correct passcode resets the count. Wrong attempts at `lock off` / `lock passcode` count too.

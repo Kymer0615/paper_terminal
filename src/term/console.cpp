@@ -549,7 +549,7 @@ void Console::cmd_help() {
       "  date                          current date and time\r\n"
       "  statusbar [on|off]            the bar at the top: time, host, WiFi, battery\r\n"
 #if PT_LOCK
-      "  lock [on | off | now | passcode]   screen lock with a PIN or password (Fn page: Lock)\r\n"
+      "  lock [on | off | now | passcode | clear]   screen lock with a PIN or password (Fn page: Lock)\r\n"
 #endif
 #if PT_VIEW
       "  view [<file> | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host)\r\n"

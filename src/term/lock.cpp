@@ -205,6 +205,14 @@ String mmss(uint32_t s) {
   return b;
 }
 
+void clear() {
+  store::clear_lock_data();
+  s_loaded = true;
+  s_fails = 0;
+  s_wait = s_saved = 0;
+  s_tick_ms = s_save_ms = millis();
+}
+
 void wipe(String& s) {
   for (size_t i = 0; i < s.length(); ++i) s.setCharAt(i, ' ');
   s = "";
@@ -579,24 +587,30 @@ bool Console::lock_new_passcode() {
     vt_->print(a.length() ? "type pin or password\r\n" : "cancelled\r\n");
     return false;
   }
-  String code = read_secret(t == lock::PIN ? "new PIN: " : "new password: ");
-  String err;
-  if (!code.length()) {
-    vt_->print("cancelled\r\n");
-    return false;
-  }
-  if (!lock::valid(t, code, err)) {
+  // Asked twice; a mismatch starts the pair again (3 tries).
+  String code;
+  for (int tries = 0;; ++tries) {
+    code = read_secret(t == lock::PIN ? "new PIN: " : "new password: ");
+    String err;
+    if (!code.length()) {
+      vt_->print("cancelled\r\n");
+      return false;
+    }
+    if (!lock::valid(t, code, err)) {
+      lock::wipe(code);
+      vt_->printf("%s\r\n", err.c_str());
+      return false;
+    }
+    String again = read_secret(t == lock::PIN ? "confirm new PIN: " : "confirm new password: ");
+    bool match = again == code;
+    lock::wipe(again);
+    if (match) break;
     lock::wipe(code);
-    vt_->printf("%s\r\n", err.c_str());
-    return false;
-  }
-  String again = read_secret("again: ");
-  bool match = again == code;
-  lock::wipe(again);
-  if (!match) {
-    lock::wipe(code);
-    vt_->print("they do not match: nothing changed\r\n");
-    return false;
+    if (tries >= 2) {
+      vt_->print("they do not match: nothing changed\r\n");
+      return false;
+    }
+    vt_->print("they do not match, try again\r\n");
   }
   vt_->print("saving ...\r\n");
   pump();
@@ -638,6 +652,16 @@ void Console::cmd_lock(const std::vector<String>& a) {
   } else if (sub == "passcode") {
     if (lock::type() != lock::NONE && !lock_verify()) return;
     if (lock_new_passcode() && !lock::enabled()) vt_->print("the lock is off: lock on turns it on\r\n");
+  } else if (sub == "clear") {
+    // Forget the passcode and the attempt counters (the lock has to be off first).
+    if (lock::enabled()) {
+      vt_->print("lock off first\r\n");
+    } else if (lock::type() == lock::NONE) {
+      vt_->print("no passcode set\r\n");
+    } else if (lock_verify()) {
+      lock::clear();
+      vt_->print("passcode removed\r\n");
+    }
   } else if (sub == "now") {
     if (!lock::enabled()) {
       vt_->print("lock is off - turn it on now? (yes/no) ");
@@ -660,9 +684,9 @@ void Console::cmd_lock(const std::vector<String>& a) {
     }
     if (uint32_t w = lock::wait_left()) vt_->printf("locked out: %s left\r\n", lock::mmss(w).c_str());
     if (uint32_t ms = lock::last_check_ms()) vt_->printf("a passcode check takes %u ms\r\n", (unsigned)ms);
-    vt_->print("lock on | off | now | passcode   (5 wrong attempts are free, then lockouts of 1, 5, 15, 60 min)\r\n");
+    vt_->print("lock on | off | now | passcode | clear   (5 wrong attempts are free, then lockouts of 1, 5, 15, 60 min)\r\n");
   } else {
-    vt_->print("usage: lock [on | off | now | passcode]\r\n");
+    vt_->print("usage: lock [on | off | now | passcode | clear]\r\n");
   }
 }
 

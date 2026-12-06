@@ -125,7 +125,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [城市 | detect | utc]           时区（交互式搜索，见下）
 date                               当前日期和时间
 statusbar [on|off]                 顶部状态栏：时间、SSH 主机、WiFi、电量
-lock [on | off | now | passcode]   用 PIN 或密码锁屏（见“锁”）
+lock [on | off | now | passcode | clear]   用 PIN 或密码锁屏（见“锁”）
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
@@ -306,10 +306,11 @@ lock                 状态：开/关、PIN 还是密码、输错次数、剩余
 lock on              打开（还没有设置时先设置一个）
 lock off             关闭（要输入当前的 PIN/密码）
 lock passcode        修改（先输入当前的，再设新的）
+lock clear           删除 PIN/密码（先 lock off；要输入当前的）
 lock now             立即锁屏（Fn 页的 Lock 键一样）
 ```
 
-- 两种：**PIN**（4–16 位数字）或**密码**（6–32 个字母和数字，至少一个字母）。`lock on` 和 `lock passcode` 先问类型，再输两遍新的。输入时不显示（每个字符一个 `*`），不能写在命令行上，也不会进命令历史。
+- 两种：**PIN**（4–16 位数字）或**密码**（6–32 个字母和数字，至少一个字母）。`lock on` 和 `lock passcode` 先问类型，再输两遍新的（输入一次、再确认一次；两次不一致会重新要求输入，最多 3 次）。输入时不显示（每个字符一个 `*`），不能写在命令行上，也不会进命令历史。
 - **PIN**：锁屏是一个大数字键盘（1–9、⌫、0、OK），横竖屏都可以。**密码**：触摸键盘上方一个打码的输入框。两种都可以用电脑通过 USB 输入（`host/ptkeys.py`）；Enter 确认，Backspace 删除。
 - 触摸键盘 Fn 页的 **Lock** 键立即锁屏；锁没开时，它在控制台里启动 `lock on`。正在进行的 SSH 会话留在锁屏后面，解锁后继续。
 - **输错**：前 5 次不受限；之后每输错一次锁定 1 分钟，再错 5 分钟，再错 15 分钟，以后每次 60 分钟。锁屏上显示还剩几次机会和倒计时。错误次数和剩余时间存在闪存里，重启或断电都不会清零（倒计时只在开机时走）。输对一次就清零。`lock off` / `lock passcode` 时输错也算。

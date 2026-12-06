@@ -34,6 +34,7 @@ int max_len(Type t);
 // PIN: 4-16 digits; password: 6-32 letters and digits, at least one letter.
 bool valid(Type t, const String& code, String& err);
 bool set_passcode(Type t, const String& code);  // stores type + salt + hash
+void clear();  // forgets the passcode, the switch and the attempt counters
 // Checks a passcode, counting failures and starting lockouts (LOCKED_OUT: still waiting, not checked).
 Result attempt(const String& code);
 int failures();               // wrong attempts in a row
