@@ -22,6 +22,7 @@ static uint32_t s_alert_until = 0;
 static int s_beeps = 0;          // still to play
 static int s_beep_hz = 0;
 static uint32_t s_beep_next = 0;
+static bool s_skipping = false;  // skip(): a work session ended early is not counted
 static Config s_cfg;
 static bool s_cfg_loaded = false;
 
@@ -124,7 +125,9 @@ void skip() {
   if (s_phase == IDLE) return;
   s_paused = false;
   s_end_ms = millis();
+  s_skipping = true;
   tick();
+  s_skipping = false;
 }
 
 Phase phase() { return s_phase; }
@@ -152,18 +155,18 @@ bool tick() {
   if (s_phase == IDLE || s_paused || (int32_t)(now - s_end_ms) < 0) return false;
   Config c = config();
   if (s_phase == WORK) {
-    count_done();
+    if (!s_skipping) count_done();
     ++s_set_done;
     bool lng = s_set_done >= c.every;
     int m = lng ? c.long_brk : c.brk;
     enter(lng ? LONG_BREAK : BREAK, (uint32_t)m * 60000u);
-    say("work done (" + String(done_today()) + " today): " + String(m) + " min " + (lng ? "long break" : "break"));
-    alarm(3, 2400);
+    say(String(s_skipping ? "work skipped" : "work done") + " (" + String(done_today()) + " today): " + String(m) + " min " + (lng ? "long break" : "break"));
+    if (!s_skipping) alarm(3, 2400);  // skipped by hand: no alarm needed
   } else {
     if (s_phase == LONG_BREAK) s_set_done = 0;
     enter(WORK, (uint32_t)c.work * 60000u);
     say("break over: work " + String(s_set_done + 1) + "/" + String(c.every) + ", " + String(c.work) + " min");
-    alarm(2, 1600);
+    if (!s_skipping) alarm(2, 1600);
   }
   return true;
 }
