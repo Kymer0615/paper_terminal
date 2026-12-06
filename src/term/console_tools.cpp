@@ -308,7 +308,7 @@ void Console::cmd_poweroff(const std::vector<String>&) { power_off(); }
 void Console::power_off(bool refresh_cover) {
   if (ssh_->is_open()) ssh_->close();
 #if PT_COVER
-  if (refresh_cover) update_cover_auto();  // not on the power-button path: that must be quick
+  if (refresh_cover) update_cover_auto();
 #endif
   WiFi.disconnect(true);
   draw_cover();
