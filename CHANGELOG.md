@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## Unreleased
+
+- Interactive `tz`: search ~80 built-in zones by city/country/zone name (English and Chinese), pick from a list, or `tz detect` by IP; new `date` command.
+- README now in English (`README.md`) and Chinese (`README.zh-CN.md`).
+
 ## [0.1.0] - 2026-12-06
 
 First public release.

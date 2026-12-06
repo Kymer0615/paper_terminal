@@ -1,5 +1,10 @@
 #include "console.h"
 
+#include "features.h"
+#if PT_NETTOOLS || PT_WEB
+#include <HTTPClient.h>
+#endif
+
 #include <SD.h>
 
 #include <M5Unified.h>
@@ -17,6 +22,7 @@
 #endif
 #include "sdcard.h"
 #include "store.h"
+#include "tzdb.h"
 #include "usblog.h"
 
 namespace term {
@@ -396,6 +402,7 @@ void Console::run(const String& line) {
   else if (cmd == "bell") cmd_bell(a);
   else if (cmd == "epd") cmd_epd(a);
   else if (cmd == "tz") cmd_tz(a);
+  else if (cmd == "date") cmd_date(a);
 #if PT_NETTOOLS
   else if (cmd == "ping") cmd_ping(a);
   else if (cmd == "nslookup") cmd_nslookup(a);
@@ -499,7 +506,8 @@ void Console::cmd_help() {
       "  rotate [auto|lock|0|90|180|270]  screen rotation (auto = follow the IMU)\r\n"
       "  bell [on|off]                 beep on the terminal bell (^G)\r\n"
       "  epd [period ms]               e-ink frame period: longer = cleaner, shorter = faster\r\n"
-      "  tz [<POSIX TZ> | utc]         time zone of the clock, e.g. tz CET-1CEST,M3.5.0,M10.5.0/3\r\n"
+      "  tz [city | detect | utc]      time zone: interactive search, e.g. tz london / tz 上海\r\n"
+      "  date                          current date and time\r\n"
 #if PT_VIEW
       "  view [<file> | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host)\r\n"
 #endif
@@ -790,25 +798,131 @@ void Console::cmd_epd(const std::vector<String>& a) {
   vt_->printf("e-ink frame period %d ms (a key press takes ~5 frames)\r\n", disp_->epd_period(ms));
 }
 
-// Time zone as a POSIX TZ string (what the C library understands), applied at once if the clock
-// is already set and again whenever WiFi connects.
-void Console::cmd_tz(const std::vector<String>& a) {
-  if (a.size() > 1) {
-    String tz = a[1] == "utc" || a[1] == "UTC" ? String() : a[1];
-    store::set_tz(tz);
-    setenv("TZ", tz.length() ? tz.c_str() : "UTC0", 1);
-    tzset();
-  }
-  String tz = store::tz();
-  vt_->printf("time zone %s\r\n", tz.length() ? tz.c_str() : "UTC");
+// ---------------------------------------------------------------------------
+// Time zone. Stored as a POSIX TZ rule (what the C library understands, summer time included),
+// picked from a built-in list by city or zone name; the clock itself comes from NTP over WiFi.
+
+static void print_now(Vt* vt) {
   time_t now = time(nullptr);
-  if (now > 1600000000) {
-    char buf[40];
-    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M %Z", localtime(&now));
-    vt_->printf("local time %s\r\n", buf);
-  } else {
-    vt_->print("clock not set yet (it comes from NTP once WiFi is connected)\r\n");
+  if (now < 1600000000) {
+    vt->print("clock not set yet (it comes from NTP once WiFi is connected)\r\n");
+    return;
   }
+  char buf[48];
+  strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z (UTC%z)", localtime(&now));
+  vt->printf("%s\r\n", buf);
+}
+
+static String lower(String s) {
+  s.toLowerCase();
+  return s;
+}
+
+void Console::tz_set(const String& posix, const String& name) {
+  store::set_tz(posix == "UTC0" ? String() : posix);
+  store::set_tz_name(name);
+  setenv("TZ", posix.length() ? posix.c_str() : "UTC0", 1);
+  tzset();
+  vt_->printf("time zone: %s\r\n", name.length() ? name.c_str() : posix.c_str());
+  print_now(vt_);
+}
+
+bool Console::tz_pick(const String& query) {
+  String q = lower(query);
+  q.trim();
+  // Whole-word matches win ("london"); "new" matches New York and New Zealand alike, so
+  // several of them still ask.
+  std::vector<int> exact, partial;
+  for (int i = 0; i < kTzZoneCount; ++i) {
+    String name = lower(kTzZones[i].name), alias = String(" ") + kTzZones[i].aliases + " ";
+    if (name == q || alias.indexOf(" " + q + " ") >= 0) exact.push_back(i);
+    else if (name.indexOf(q) >= 0 || alias.indexOf(q) >= 0) partial.push_back(i);
+  }
+  std::vector<int> hits = exact.empty() ? partial : exact;
+  if (hits.empty()) {
+    vt_->printf("no time zone matches \"%s\" (try a big city or country name, or detect)\r\n", query.c_str());
+    return false;
+  }
+  int pick = hits[0];
+  if (hits.size() > 1) {
+    for (size_t k = 0; k < hits.size() && k < 30; ++k) {
+      const TzZone& z = kTzZones[hits[k]];
+      vt_->printf("  %2u  %-32s %s\r\n", (unsigned)k + 1, z.name, z.posix);
+    }
+    vt_->print("number (Enter cancels): ");
+    pump();
+    String a = read_line_blocking(true);
+    a.trim();
+    int n = a.toInt();
+    if (n < 1 || n > (int)std::min<size_t>(hits.size(), 30)) return false;
+    pick = hits[n - 1];
+  }
+  tz_set(kTzZones[pick].posix, kTzZones[pick].name);
+  return true;
+}
+
+// Asks a public geolocation service which zone the device's public IP is in (only when the user
+// chooses "detect": it sends the IP address to that service).
+void Console::tz_detect() {
+#if PT_NETTOOLS || PT_WEB
+  if (WiFi.status() != WL_CONNECTED) { vt_->print("wifi not connected\r\n"); return; }
+  vt_->print("asking ip-api.com for this network's time zone ...\r\n");
+  pump();
+  WiFiClient c;
+  HTTPClient http;
+  http.setTimeout(8000);
+  String zone;
+  if (http.begin(c, "http://ip-api.com/json/?fields=timezone") && http.GET() == 200) {
+    String body = http.getString();
+    int k = body.indexOf("\"timezone\":\"");
+    if (k >= 0) zone = body.substring(k + 12, body.indexOf('"', k + 12));
+  }
+  http.end();
+  if (!zone.length()) { vt_->print("could not detect the time zone\r\n"); return; }
+  for (int i = 0; i < kTzZoneCount; ++i) {
+    if (zone == kTzZones[i].name) {
+      vt_->printf("detected %s - use it? (yes/no) ", zone.c_str());
+      pump();
+      String a = read_line_blocking(true);
+      a.trim();
+      if (a == "yes" || a == "y") tz_set(kTzZones[i].posix, kTzZones[i].name);
+      return;
+    }
+  }
+  vt_->printf("detected %s, which is not in the built-in list: search for a nearby city instead\r\n", zone.c_str());
+#else
+  vt_->print("detect needs a build with PT_NETTOOLS or PT_WEB\r\n");
+#endif
+}
+
+void Console::cmd_tz(const std::vector<String>& a) {
+  String arg;
+  for (size_t i = 1; i < a.size(); ++i) arg += (i > 1 ? " " : "") + a[i];
+  if (!arg.length()) {  // interactive
+    String name = store::tz_name(), tz = store::tz();
+    vt_->printf("time zone: %s%s%s\r\n", name.length() ? name.c_str() : (tz.length() ? tz.c_str() : "UTC"),
+                name.length() && tz.length() ? "  " : "", name.length() ? tz.c_str() : "");
+    print_now(vt_);
+    vt_->print("city / country / zone to search (e.g. london, 上海, tokyo), 'detect', or Enter to keep: ");
+    pump();
+    arg = read_line_blocking(true);
+    arg.trim();
+    if (!arg.length()) return;
+  }
+  if (arg == "detect") { tz_detect(); return; }
+  if (lower(arg) == "utc") { tz_set("UTC0", "UTC"); return; }
+  // A POSIX rule typed in directly, e.g. CET-1CEST,M3.5.0,M10.5.0/3
+  // (a name or <+hh> offset followed by digits; city names never contain digits)
+  bool rule = (isalpha((uint8_t)arg[0]) || arg[0] == '<') && arg.indexOf('/') < 0 && arg.indexOf(' ') < 0 &&
+              (arg.indexOf(',') >= 0 || isdigit((uint8_t)arg[arg.length() - 1]));
+  if (rule) { tz_set(arg, ""); return; }
+  tz_pick(arg);
+}
+
+void Console::cmd_date(const std::vector<String>&) {
+  String name = store::tz_name();
+  print_now(vt_);
+  if (name.length()) vt_->printf("time zone %s\r\n", name.c_str());
 }
 
 #if PT_VIEW
@@ -927,7 +1041,7 @@ void Console::cmd_view(const std::vector<String>& a) {
 // The same flags as Console::run() and cmd_help().
 static const char* const kCommands[] = {
     "help", "wifi", "scan", "status", "keygen", "pubkey", "hosts", "host", "ssh", "known", "forget",
-    "font", "rotate", "bell", "epd", "tz", "history", "poweroff", "clear", "refresh", "reboot",
+    "font", "rotate", "bell", "epd", "tz", "date", "history", "poweroff", "clear", "refresh", "reboot",
 #if PT_BBQ20KBD
     "keymap", "kbd",
 #endif

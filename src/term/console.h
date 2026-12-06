@@ -77,6 +77,10 @@ class Console : public SshUi {
   void cmd_bell(const std::vector<String>& a);
   void cmd_epd(const std::vector<String>& a);
   void cmd_tz(const std::vector<String>& a);
+  void cmd_date(const std::vector<String>& a);
+  bool tz_pick(const String& query);   // search the built-in list, ask when several match
+  void tz_set(const String& posix, const String& name);
+  void tz_detect();
 #if PT_DEBUG
   void cmd_bench();
 #endif
