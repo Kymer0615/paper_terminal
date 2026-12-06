@@ -44,6 +44,8 @@ static Keyboard g_kbd;
 #endif
 static TouchKeyboard g_touch;
 static StatusBar g_bar;
+static esp_reset_reason_t g_reset_reason;  // see setup(): the power button
+static bool g_power_key = false;
 static int g_font = 0;        // index into font_list(), smallest first
 static int g_rot_setting = -1;  // -1 = follow the IMU, 0..3 fixed
 static Orient g_imu_orient = O_LAND;
@@ -432,6 +434,12 @@ static void forward_keys(const char* buf, int n) {
 }
 
 static void ui_task(void*) {
+  // Power button pressed while running (see setup): power off from here, not from setup(). The
+  // "cover auto" refresh needs SSH, whose key exchange overflows the 8 KB setup/loop task stack.
+  if (g_power_key) {
+    usb_printf("[boot] power button (reset reason %d): powering off\r\n", (int)g_reset_reason);
+    g_console.power_off();  // refreshes a "cover auto" picture first (WiFi + SSH, up to ~20 s)
+  }
   bool was_open = false;
 #if PT_BBQ20KBD
   bool had_kbd = g_kbd.connected();
@@ -517,8 +525,6 @@ static void ui_task(void*) {
 // and reboot. Finding it still set after a power-on reset means "the power button was pressed":
 // shut down instead of starting (Console::power_off). Side effect: after the battery runs flat
 // the first press only completes that shutdown.
-static esp_reset_reason_t g_reset_reason;
-static bool g_power_key = false;
 
 static const char* reset_name(esp_reset_reason_t r) {
   switch (r) {
@@ -603,11 +609,6 @@ void setup() {
 #endif
   if (M5.Imu.isEnabled()) {  // start in the orientation the device is held in
     for (int i = 0; i < 8; ++i) { poll_imu(); delay(110); }
-  }
-  if (g_power_key) {  // pressed while running: power off right away (cover on the glass)
-    usb_printf("[boot] power button (reset reason %d): powering off\r\n", (int)g_reset_reason);
-    relayout();
-    g_console.power_off();  // also refreshes a "cover auto" picture (WiFi + SSH, up to ~20 s)
   }
   if (!hw_keyboard()) g_touch.show();  // also lays out the screen
   else relayout();
