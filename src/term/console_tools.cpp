@@ -86,11 +86,12 @@ bool remote_of(const String& spec, SshTarget& t, SshTarget& j, bool& has_jump, S
 }
 
 // Runs the exec channel until done, polling for Ctrl-C. Returns the exit status or -1.
-int Console::run_exec(SshClient& c, SshClient::ExecSink sink, void* ctx) {
+int Console::run_exec(SshClient& c, SshClient::ExecSink sink, void* ctx, uint32_t deadline) {
   for (;;) {
     int r = c.exec_poll(sink, ctx);
     if (r > 0) return c.exec_status();
     if (r < 0) return -1;
+    if (deadline && (int32_t)(millis() - deadline) > 0) { c.exec_cancel(); return -3; }
     if (interrupted()) { c.exec_cancel(); vt_->print("\r\ninterrupted\r\n"); return -2; }
     pump();
   }
@@ -111,7 +112,8 @@ static bool flash_fs() {
 }
 
 // Whole file (SD path or saved-host:path) into a PSRAM buffer; caller frees with heap_caps_free.
-uint8_t* Console::fetch_file(const String& spec, size_t& len, String& err) {
+uint8_t* Console::fetch_file(const String& spec, size_t& len, String& err, uint32_t timeout_ms) {
+  const uint32_t deadline = timeout_ms ? millis() + timeout_ms : 0;
   SshTarget t, j;
   bool has_jump = false;
   String path;
@@ -126,10 +128,14 @@ uint8_t* Console::fetch_file(const String& spec, size_t& len, String& err) {
     SshClient c;
     if (!c.connect_exec(t, has_jump ? &j : nullptr, *this)) { heap_caps_free(buf); err = "ssh failed"; return nullptr; }
     c.exec_start(("cat -- " + shq(path)).c_str());
-    int rc = run_exec(c, to_mem, &ms);
+    int rc = run_exec(c, to_mem, &ms, deadline);
     c.disconnect();
     vt_->print("\r\n");
-    if (rc != 0) { heap_caps_free(buf); err = rc == -2 ? "interrupted" : c.exec_stderr(); return nullptr; }
+    if (rc != 0) {
+      heap_caps_free(buf);
+      err = rc == -2 ? "interrupted" : rc == -3 ? "timed out" : c.exec_stderr();
+      return nullptr;
+    }
     len = ms.len;
     return buf;
   }
@@ -186,14 +192,83 @@ bool Console::draw_cover() {
 }
 
 #if PT_COVER
+// Renders a JPEG/PNG the way the panel will show it and stores it as the cover. Leaves the
+// rendered picture on the canvas (in the cover's orientation).
+bool Console::save_cover(const uint8_t* data, size_t len, String& err) {
+  int iw = 0, ih = 0;
+  if (!picture_size(data, len, iw, ih)) { err = "not a JPEG/PNG picture"; return false; }
+  if (!flash_fs()) { err = "internal flash storage not available"; return false; }
+  Orient o = ih > iw ? O_PORT : O_LAND;  // the picture's own shape decides
+  view_->set_orientation(o);
+  if (!picture_render(view_, data, len, err)) return false;
+  File f = LittleFS.open(COVER_FILE, "w");
+  const int W = view_->width(), H = view_->height();
+  uint8_t h[16] = {'P', 'T', 'C', 'V', (uint8_t)W, (uint8_t)(W >> 8), (uint8_t)H, (uint8_t)(H >> 8), (uint8_t)o};
+  bool ok = f && f.write(h, 16) == 16;
+  const uint8_t* px = (const uint8_t*)view_->canvas().getBuffer();
+  static uint8_t row[PANEL_W / 2];
+  for (int y = 0; ok && y < H; ++y) {
+    const uint8_t* s = px + y * W;
+    for (int x = 0; x < W; x += 2)
+      row[x / 2] = (uint8_t)(((s[x] * 15 + 127) / 255) << 4 | ((s[x + 1] * 15 + 127) / 255));
+    ok = f.write(row, W / 2) == (size_t)(W / 2);
+  }
+  if (f) f.close();
+  if (!ok) err = "could not save it to the internal flash";
+  return ok;
+}
+
+// "cover auto host:path": a picture another machine keeps up to date (a calendar, a photo of the
+// day ...) is fetched over SSH at power-off and becomes the cover. Any failure (no WiFi, host
+// down, timeout) keeps the previous cover.
+void Console::update_cover_auto() {
+  String src = store::cover_auto();
+  if (!src.length()) return;
+  vt_->printf("\r\nupdating the cover from %s ...\r\n", src.c_str());
+  pump();
+  view_->flush();
+  if (WiFi.status() != WL_CONNECTED) {
+    String ssid, pass;
+    if (store::wifi(ssid, pass)) {
+      WiFi.begin(ssid.c_str(), pass.c_str());
+      for (uint32_t t0 = millis(); WiFi.status() != WL_CONNECTED && millis() - t0 < 8000;) delay(100);
+    }
+    if (WiFi.status() != WL_CONNECTED) { vt_->print("no WiFi: keeping the last cover\r\n"); pump(); return; }
+  }
+  size_t len;
+  String err;
+  uint8_t* data = fetch_file(src, len, err, 15000);
+  if (!data) { vt_->printf("%s: keeping the last cover\r\n", err.c_str()); pump(); return; }
+  if (!save_cover(data, len, err)) vt_->printf("%s: keeping the last cover\r\n", err.c_str());
+  heap_caps_free(data);
+}
+
 void Console::cmd_cover(const std::vector<String>& a) {
   if (!disp_) return;
   if (a.size() < 2) {
     bool has = flash_fs() && LittleFS.exists(COVER_FILE);
-    vt_->printf("power-off cover: %s\r\n"
-                "cover <picture | host:picture>   set it (JPEG/PNG)\r\n"
-                "cover show | cover off           preview / back to the default card\r\n",
-                has ? "custom picture" : "default card");
+    String src = store::cover_auto();
+    vt_->printf("power-off cover: %s\r\n", has ? "custom picture" : "default card");
+    if (src.length()) vt_->printf("updated at power-off from %s\r\n", src.c_str());
+    vt_->print("cover <picture | host:picture>   set it (JPEG/PNG)\r\n"
+               "cover auto <host:picture> | off  fetch it again at every poweroff\r\n"
+               "cover show | cover off           preview / back to the default card\r\n");
+    return;
+  }
+  if (a[1] == "auto") {
+    if (a.size() < 3) {
+      String src = store::cover_auto();
+      vt_->printf("cover auto: %s\r\n", src.length() ? src.c_str() : "off");
+      return;
+    }
+    if (a[2] == "off") {
+      store::set_cover_auto("");
+      vt_->print("cover auto: off\r\n");
+      return;
+    }
+    if (a[2].indexOf(':') <= 0) { vt_->print("cover auto <saved host>:<path>, e.g. cover auto myserver:~/cover.png\r\n"); return; }
+    store::set_cover_auto(a[2]);
+    vt_->printf("cover auto: %s (fetched at every poweroff)\r\n", a[2].c_str());
     return;
   }
   if (a[1] == "off") {
@@ -206,29 +281,8 @@ void Console::cmd_cover(const std::vector<String>& a) {
     String err;
     uint8_t* data = fetch_file(a[1], len, err);
     if (!data) { vt_->printf("cover: %s\r\n", err.c_str()); return; }
-    int iw = 0, ih = 0;
-    if (!picture_size(data, len, iw, ih)) { heap_caps_free(data); vt_->print("cover: not a JPEG/PNG picture\r\n"); return; }
-    if (!flash_fs()) { heap_caps_free(data); vt_->print("cover: internal flash storage not available\r\n"); return; }
-    Orient o = ih > iw ? O_PORT : O_LAND;  // the picture's own shape decides
-    view_->set_orientation(o);
-    bool ok = picture_render(view_, data, len, err);
+    bool ok = save_cover(data, len, err);
     heap_caps_free(data);
-    if (ok) {
-      File f = LittleFS.open(COVER_FILE, "w");
-      const int W = view_->width(), H = view_->height();
-      uint8_t h[16] = {'P', 'T', 'C', 'V', (uint8_t)W, (uint8_t)(W >> 8), (uint8_t)H, (uint8_t)(H >> 8), (uint8_t)o};
-      ok = f && f.write(h, 16) == 16;
-      const uint8_t* px = (const uint8_t*)view_->canvas().getBuffer();
-      static uint8_t row[PANEL_W / 2];
-      for (int y = 0; ok && y < H; ++y) {
-        const uint8_t* s = px + y * W;
-        for (int x = 0; x < W; x += 2)
-          row[x / 2] = (uint8_t)(((s[x] * 15 + 127) / 255) << 4 | ((s[x + 1] * 15 + 127) / 255));
-        ok = f.write(row, W / 2) == (size_t)(W / 2);
-      }
-      if (f) f.close();
-      if (!ok) err = "could not save it to the internal flash";
-    }
     if (!ok) {
       disp_->redraw();
       vt_->printf("cover: %s\r\n", err.c_str());
@@ -252,8 +306,11 @@ void Console::cmd_poweroff(const std::vector<String>&) { power_off(); }
 
 // Cover on the glass, then power off. On USB power the board cannot switch itself off, so it goes
 // into deep sleep instead (standby: the cover stays, the power button starts it again).
-void Console::power_off() {
+void Console::power_off(bool refresh_cover) {
   if (ssh_->is_open()) ssh_->close();
+#if PT_COVER
+  if (refresh_cover) update_cover_auto();  // not on the power-button path: that must be quick
+#endif
   WiFi.disconnect(true);
   draw_cover();
   view_->clean_refresh();

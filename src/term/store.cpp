@@ -65,6 +65,11 @@ int font_width(int def) { return prefs.getChar("fontw", (int8_t)def); }
 void set_font_width(int w) { prefs.putChar("fontw", (int8_t)w); }
 String tz() { return prefs.getString("tz", ""); }
 void set_tz(const String& tz) { prefs.putString("tz", tz); }
+String cover_auto() { return prefs.getString("coverauto", ""); }
+void set_cover_auto(const String& spec) {
+  if (spec.length()) prefs.putString("coverauto", spec);
+  else prefs.remove("coverauto");
+}
 bool statusbar() { return prefs.getBool("sbar", true); }
 void set_statusbar(bool on) { prefs.putBool("sbar", on); }
 String tz_name() { return prefs.getString("tzname", ""); }

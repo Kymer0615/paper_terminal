@@ -115,15 +115,18 @@ class Console : public SshUi {
   // console_tools.cpp
   bool interrupted();
   bool sd_ready();
-  int run_exec(SshClient& c, SshClient::ExecSink sink, void* ctx);
+  // deadline: millis() value after which the command is abandoned (0 = none)
+  int run_exec(SshClient& c, SshClient::ExecSink sink, void* ctx, uint32_t deadline = 0);
   void cmd_cover(const std::vector<String>& a);
   void cmd_clip(const std::vector<String>& a);
   void cmd_poweroff(const std::vector<String>& a);
  public:
-  void power_off();  // cover, then off (battery) or deep sleep (USB power); does not return
+  void power_off(bool refresh_cover = true);  // cover, then off (battery) or deep sleep (USB power); does not return
  private:
   bool draw_cover();
-  uint8_t* fetch_file(const String& spec, size_t& len, String& err);
+  uint8_t* fetch_file(const String& spec, size_t& len, String& err, uint32_t timeout_ms = 0);
+  bool save_cover(const uint8_t* data, size_t len, String& err);  // picture -> /cover.bin
+  void update_cover_auto();  // fetch the "cover auto" picture before powering off
   void scp_recursive(const String& src, const String& dst, bool src_remote, const SshTarget& t, const SshTarget* j,
                      const String& rpath);
   bool upload(SshClient& c, const String& rpath, const uint8_t* mem, size_t len, fs::File* f, Progress& p);

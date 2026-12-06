@@ -35,6 +35,8 @@ void set_font_width(int w);
 // Time zone for the clock (POSIX TZ string, e.g. "CET-1CEST,M3.5.0,M10.5.0/3"), "" = UTC.
 String tz();
 void set_tz(const String& tz);
+String cover_auto();  // "host:path" fetched as the cover at power-off, "" = off
+void set_cover_auto(const String& spec);
 bool statusbar();  // default on
 void set_statusbar(bool on);
 String tz_name();  // IANA name shown next to the rule, "" for a typed-in rule

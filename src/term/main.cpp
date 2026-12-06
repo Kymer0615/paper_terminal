@@ -607,7 +607,7 @@ void setup() {
   if (g_power_key) {  // pressed while running: power off right away (cover on the glass)
     usb_printf("[boot] power button (reset reason %d): powering off\r\n", (int)g_reset_reason);
     relayout();
-    g_console.power_off();
+    g_console.power_off(false);
   }
   if (!hw_keyboard()) g_touch.show();  // also lays out the screen
   else relayout();

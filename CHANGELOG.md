@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- `cover auto <host>:<path>`: fetch the cover picture from a saved host at every poweroff (keeps the previous one on failure).
 - Status bar at the top (time, SSH host, WiFi signal, battery with charging mark); `statusbar on|off`.
 - Interactive `tz`: search ~80 built-in zones by city/country/zone name (English and Chinese), pick from a list, or `tz detect` by IP; new `date` command.
 - README now in English (`README.md`) and Chinese (`README.zh-CN.md`).
