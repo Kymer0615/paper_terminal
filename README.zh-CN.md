@@ -122,6 +122,7 @@ epd [4..40]                        e-ink frame period in ms (default 15): longer
 history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: search, !! !n !-n !abc)
 tz [城市 | detect | utc]           时区（交互式搜索，见下）
 date                               当前日期和时间
+statusbar [on|off]                 顶部状态栏：时间、SSH 主机、WiFi、电量
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart

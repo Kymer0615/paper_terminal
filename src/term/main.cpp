@@ -21,6 +21,7 @@
 #include "store.h"
 #include "usblog.h"
 #include "touchkbd.h"
+#include "statusbar.h"
 #include "clipboard.h"
 #include "view.h"
 #include "vt.h"
@@ -42,6 +43,7 @@ static Keymap g_keymap;
 static Keyboard g_kbd;
 #endif
 static TouchKeyboard g_touch;
+static StatusBar g_bar;
 static int g_font = 0;        // index into font_list(), smallest first
 static int g_rot_setting = -1;  // -1 = follow the IMU, 0..3 fixed
 static Orient g_imu_orient = O_LAND;
@@ -188,7 +190,8 @@ static void relayout() {
   g_view.set_orientation(o);
   g_view.set_font(all[g_font]);
   g_view.fill(255);
-  g_view.set_term_height(g_view.height() - (g_touch.visible() ? g_touch.height() : 0));
+  g_view.set_term_area(g_bar.height(), g_view.height() - (g_touch.visible() ? g_touch.height() : 0));
+  g_bar.draw();
   g_vt.resize(g_view.rows(), g_view.cols());
   if (g_ssh.is_open()) g_ssh.resize(g_view.cols(), g_view.rows());
   g_touch.draw();
@@ -335,8 +338,17 @@ static int epd_period_hook(int ms) {
 
 static void fullscreen_hook(bool on) { g_fullscreen = on; }
 
+static bool statusbar_hook(int on) {
+  if (on >= 0 && (bool)on != g_bar.enabled()) {
+    g_bar.set_enabled(on);
+    store::set_statusbar(on);
+    relayout();
+  }
+  return g_bar.enabled();
+}
+
 static const DisplayHooks g_display_hooks = {&font_info, &step_font, &rotation_info, &set_rotation, &relayout,
-                                             &bell_hook, &epd_period_hook, &fullscreen_hook};
+                                             &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook};
 
 // Gravity -> orientation, with hysteresis: the in-plane component must clearly point one way, the
 // device must not lie flat, and the reading must hold for a moment.
@@ -445,6 +457,13 @@ static void ui_task(void*) {
     }
 #endif
     poll_imu();
+    {  // status bar: checked twice a second, redrawn only when what it shows changed
+      static uint32_t next_bar = 0;
+      if ((int32_t)(millis() - next_bar) >= 0) {
+        next_bar = millis() + 500;
+        g_bar.tick(g_ssh.is_open() ? g_ssh.label() : String());
+      }
+    }
     if (nk > 0 && g_vt.scrolled()) g_vt.scroll_view(-1 << 20);  // typing: back to the live screen
     if (g_ssh.is_open()) {
       was_open = true;
@@ -571,6 +590,8 @@ void setup() {
   g_kbd.begin(g_vt.vterm(), &g_keymap, &on_menu);
   g_console.set_keyboard(&g_kbd, &g_keymap);
 #endif
+  g_bar.begin(&g_view);
+  g_bar.set_enabled(store::statusbar());
   g_touch.begin(&g_view, g_vt.vterm(), &on_touch_layout, &on_touch_command, &rotation_locked);
   g_touch.set_scroll_handler(&on_touch_scroll);
 #if PT_CLIPBOARD

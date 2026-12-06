@@ -50,6 +50,8 @@ class SshClient {
   bool is_open() const { return channel_ != nullptr; }
   // Why the last read() reported the end of the session.
   const String& end_reason() const { return end_reason_; }
+  const String& label() const { return label_; }
+  void set_label(const String& l) { label_ = l; }
 
   // One-off commands (the viewer fetching files): a separate SshClient that never gets begin()
   // or open(). Blocking, on the calling task (the key exchange needs the UI task's deep stack).
@@ -85,6 +87,7 @@ class SshClient {
   ssh_session session_ = nullptr;
   ssh_channel channel_ = nullptr;
   String end_reason_;
+  String label_;  // host of the open session, for the status bar
   ssh_key key_ = nullptr;
   // Jump host: an outer session whose direct-tcpip channel is bridged to a loopback socket that
   // the inner session uses as its transport.

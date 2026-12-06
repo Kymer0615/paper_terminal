@@ -35,6 +35,8 @@ void set_font_width(int w);
 // Time zone for the clock (POSIX TZ string, e.g. "CET-1CEST,M3.5.0,M10.5.0/3"), "" = UTC.
 String tz();
 void set_tz(const String& tz);
+bool statusbar();  // default on
+void set_statusbar(bool on);
 String tz_name();  // IANA name shown next to the rule, "" for a typed-in rule
 void set_tz_name(const String& name);
 // "Running" mark for the power button (see main.cpp) and what the last boot saw, for status.

@@ -124,6 +124,7 @@ epd [4..40]                        e-ink frame period in ms (default 15): longer
 history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: search, !! !n !-n !abc)
 tz [city | detect | utc]           time zone (interactive search, see below)
 date                               current date and time
+statusbar [on|off]                 status bar at the top: time, SSH host, WiFi, battery
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart

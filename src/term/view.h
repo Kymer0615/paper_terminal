@@ -36,7 +36,10 @@ class View {
   // Changing the orientation clears the canvas; the caller redraws everything.
   void set_orientation(Orient o);
   void set_font(const Font* f);
-  void set_term_height(int h);  // pixels from the top used by the terminal grid
+  void set_term_height(int h) { set_term_area(top_, h); }  // grid bottom edge (px)
+  // The terminal grid between y = top (below the status bar) and y = bottom (above the keyboard).
+  void set_term_area(int top, int bottom);
+  int term_top() const { return top_; }
 
   Orient orientation() const { return orient_; }
   const Font* font() const { return font_; }
@@ -124,7 +127,7 @@ class View {
   uint32_t lowq_area_ = 0;
   Orient orient_ = O_LAND;
   const Font* font_ = nullptr;
-  int w_ = PANEL_W, h_ = PANEL_H, term_h_ = PANEL_H;
+  int w_ = PANEL_W, h_ = PANEL_H, term_h_ = PANEL_H, top_ = 0;
   int cols_ = 0, rows_ = 0, ox_ = 0, oy_ = 0;
 };
 

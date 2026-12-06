@@ -244,6 +244,7 @@ void SshClient::stop_bridge() {
 }
 
 bool SshClient::open(const SshTarget& target, const SshTarget* jump, SshUi& ui, int cols, int rows) {
+  label_ = target.host;
   close();
   end_reason_ = "";
   key_ = sshkey::load_private();

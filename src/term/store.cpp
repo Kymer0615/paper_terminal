@@ -65,6 +65,8 @@ int font_width(int def) { return prefs.getChar("fontw", (int8_t)def); }
 void set_font_width(int w) { prefs.putChar("fontw", (int8_t)w); }
 String tz() { return prefs.getString("tz", ""); }
 void set_tz(const String& tz) { prefs.putString("tz", tz); }
+bool statusbar() { return prefs.getBool("sbar", true); }
+void set_statusbar(bool on) { prefs.putBool("sbar", on); }
 String tz_name() { return prefs.getString("tzname", ""); }
 void set_tz_name(const String& name) { prefs.putString("tzname", name); }
 bool alive() { return prefs.getUChar("alive", 0) != 0; }

@@ -31,6 +31,7 @@ struct DisplayHooks {
   // A full-screen page that reads touches itself (the viewer): the touch keyboard stops taking
   // them while on. Afterwards, redraw() repaints it.
   void (*fullscreen)(bool on);
+  bool (*statusbar)(int on);    // status bar: 1 on, 0 off, -1 query; returns the state
 };
 
 struct Progress;
@@ -78,6 +79,7 @@ class Console : public SshUi {
   void cmd_epd(const std::vector<String>& a);
   void cmd_tz(const std::vector<String>& a);
   void cmd_date(const std::vector<String>& a);
+  void cmd_statusbar(const std::vector<String>& a);
   bool tz_pick(const String& query);   // search the built-in list, ask when several match
   void tz_set(const String& posix, const String& name);
   void tz_detect();

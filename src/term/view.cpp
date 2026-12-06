@@ -61,16 +61,17 @@ void View::set_font(const Font* f) {
   update_grid();
 }
 
-void View::set_term_height(int h) {
-  term_h_ = std::max(0, std::min(h, h_));
+void View::set_term_area(int top, int bottom) {
+  top_ = std::max(0, std::min(top, h_));
+  term_h_ = std::max(top_, std::min(bottom, h_));
   update_grid();
 }
 
 void View::update_grid() {
   cols_ = std::min(w_ / font_->w, (int)MAX_COLS);
-  rows_ = std::max(1, std::min(term_h_ / font_->h, (int)MAX_ROWS));
+  rows_ = std::max(1, std::min((term_h_ - top_) / font_->h, (int)MAX_ROWS));
   ox_ = (w_ - cols_ * font_->w) / 2;
-  oy_ = std::max(0, (term_h_ - rows_ * font_->h) / 2);
+  oy_ = top_ + std::max(0, (term_h_ - top_ - rows_ * font_->h) / 2);
 }
 
 void View::panel_to_canvas(int px, int py, int& x, int& y) const {
@@ -216,7 +217,7 @@ void View::draw_cell(int row, int col, const uint32_t* chars, int n, int width, 
 
 void View::paste_image(int x, int y, const uint8_t* px, int w, int h, int stride, uint8_t transparent) {
   static constexpr int8_t bayer[4][4] = {{-8, 0, -6, 2}, {4, -4, 6, -2}, {-5, 3, -7, 1}, {7, -1, 5, -3}};
-  int x0 = std::max(0, x), y0 = std::max(0, y);
+  int x0 = std::max(0, x), y0 = std::max(top_, y);
   int x1 = std::min(x + w, w_), y1 = std::min(y + h, std::min(term_h_, oy_ + rows_ * font_->h));
   if (x0 >= x1 || y0 >= y1) return;
   auto* buf = (uint8_t*)canvas_.getBuffer();

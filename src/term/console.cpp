@@ -403,6 +403,7 @@ void Console::run(const String& line) {
   else if (cmd == "epd") cmd_epd(a);
   else if (cmd == "tz") cmd_tz(a);
   else if (cmd == "date") cmd_date(a);
+  else if (cmd == "statusbar") cmd_statusbar(a);
 #if PT_NETTOOLS
   else if (cmd == "ping") cmd_ping(a);
   else if (cmd == "nslookup") cmd_nslookup(a);
@@ -508,6 +509,7 @@ void Console::cmd_help() {
       "  epd [period ms]               e-ink frame period: longer = cleaner, shorter = faster\r\n"
       "  tz [city | detect | utc]      time zone: interactive search, e.g. tz london / tz 上海\r\n"
       "  date                          current date and time\r\n"
+      "  statusbar [on|off]            the bar at the top: time, host, WiFi, battery\r\n"
 #if PT_VIEW
       "  view [<file> | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host)\r\n"
 #endif
@@ -724,6 +726,7 @@ void Console::cmd_ssh(const std::vector<String>& a) {
     has_jump = true;
   }
   if (ssh_->open(t, has_jump ? &j : nullptr, *this, vt_->cols(), vt_->rows())) {
+    ssh_->set_label(a[1]);  // the saved name (or user@host as typed) for the status bar
     vt_->reset();  // the remote side owns the screen now
   }
 }
@@ -919,6 +922,13 @@ void Console::cmd_tz(const std::vector<String>& a) {
   tz_pick(arg);
 }
 
+void Console::cmd_statusbar(const std::vector<String>& a) {
+  if (!disp_ || !disp_->statusbar) return;
+  int on = -1;
+  if (a.size() > 1) on = a[1] == "on" ? 1 : a[1] == "off" ? 0 : -1;
+  vt_->printf("status bar %s\r\n", disp_->statusbar(on) ? "on" : "off");
+}
+
 void Console::cmd_date(const std::vector<String>&) {
   String name = store::tz_name();
   print_now(vt_);
@@ -1041,7 +1051,7 @@ void Console::cmd_view(const std::vector<String>& a) {
 // The same flags as Console::run() and cmd_help().
 static const char* const kCommands[] = {
     "help", "wifi", "scan", "status", "keygen", "pubkey", "hosts", "host", "ssh", "known", "forget",
-    "font", "rotate", "bell", "epd", "tz", "date", "history", "poweroff", "clear", "refresh", "reboot",
+    "font", "rotate", "bell", "epd", "tz", "date", "statusbar", "history", "poweroff", "clear", "refresh", "reboot",
 #if PT_BBQ20KBD
     "keymap", "kbd",
 #endif
