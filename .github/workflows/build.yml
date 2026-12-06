@@ -1,0 +1,122 @@
+# Builds the `full` and `lite` firmware, merges each into one image for offset 0, and
+#  * uploads them as workflow artifacts (every push / pull request),
+#  * attaches them to the GitHub release for tags v* (e.g. v0.1.0),
+#  * deploys the web installer (docs/) together with the images to GitHub Pages for tags v*
+#    (and when run by hand). GitHub release downloads are not CORS-enabled, so the browser
+#    installer cannot fetch them from the release; it gets its own copies next to the page.
+#
+# Pages must be set to Settings -> Pages -> Source: "GitHub Actions" (see docs/README.md).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, lite]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio/libdeps
+          key: pio-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-${{ matrix.variant }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build
+        run: pio run -e ${{ matrix.variant }}
+
+      # tools/merge_bin.py runs
+      #   esptool.py --chip esp32s3 merge_bin -o dist/paper_terminal-<variant>.bin
+      #     --flash_mode <m> --flash_freq <f> --flash_size <s>
+      #     0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
+      # with the images, offsets and flash settings of `pio run -t upload` (it prints the command).
+      - name: Merge into one image
+        run: pio run -e ${{ matrix.variant }} -t mergebin
+
+      - name: Size
+        run: |
+          ls -l dist/
+          sha256sum dist/*.bin | tee dist/paper_terminal-${{ matrix.variant }}.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper_terminal-${{ matrix.variant }}
+          path: |
+            dist/paper_terminal-${{ matrix.variant }}.bin
+            dist/paper_terminal-${{ matrix.variant }}.sha256
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/paper_terminal-full.bin
+            dist/paper_terminal-lite.bin
+            dist/paper_terminal-full.sha256
+            dist/paper_terminal-lite.sha256
+          generate_release_notes: true
+
+  pages:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/firmware
+          cp -r docs/. _site/
+          cp dist/paper_terminal-full.bin dist/paper_terminal-lite.bin _site/firmware/
+          # The manifests' "version": the tag, or the commit for a manual run.
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" _site/manifest-full.json _site/manifest-lite.json
+          cat _site/manifest-full.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

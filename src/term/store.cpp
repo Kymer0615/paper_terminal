@@ -1,0 +1,207 @@
+#include "store.h"
+
+#include <Preferences.h>
+
+namespace store {
+
+static Preferences prefs;
+
+// Lists are kept as one string per list ("\n"-separated lines, space-separated fields): NVS keys
+// are limited to 15 characters and the Arduino wrapper cannot enumerate them.
+static std::vector<String> lines(const char* key) {
+  std::vector<String> out;
+  String all = prefs.getString(key, "");
+  int start = 0;
+  while (start < (int)all.length()) {
+    int nl = all.indexOf('\n', start);
+    if (nl < 0) nl = all.length();
+    if (nl > start) out.push_back(all.substring(start, nl));
+    start = nl + 1;
+  }
+  return out;
+}
+
+static void set_lines(const char* key, const std::vector<String>& ls) {
+  String all;
+  for (auto& l : ls) { all += l; all += '\n'; }
+  prefs.putString(key, all);
+}
+
+static std::vector<String> fields(const String& line) {
+  std::vector<String> out;
+  int start = 0;
+  while (start <= (int)line.length()) {
+    int sp = line.indexOf(' ', start);
+    if (sp < 0) sp = line.length();
+    out.push_back(line.substring(start, sp));
+    start = sp + 1;
+  }
+  return out;
+}
+
+void begin() { prefs.begin("pt", false); }
+
+bool wifi(String& ssid, String& pass) {
+  ssid = prefs.getString("ssid", "");
+  pass = prefs.getString("pass", "");
+  return ssid.length() > 0;
+}
+
+void set_wifi(const String& ssid, const String& pass) {
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+}
+
+String private_key() { return prefs.getString("key", ""); }
+void set_private_key(const String& key) { prefs.putString("key", key); }
+
+String keymap() { return prefs.isKey("kmap") ? prefs.getString("kmap", "") : String(); }
+bool set_keymap(const String& text) {
+  if (!text.length()) { prefs.remove("kmap"); return true; }
+  return prefs.putString("kmap", text) == text.length();
+}
+
+int font_width(int def) { return prefs.getChar("fontw", (int8_t)def); }
+void set_font_width(int w) { prefs.putChar("fontw", (int8_t)w); }
+String tz() { return prefs.getString("tz", ""); }
+void set_tz(const String& tz) { prefs.putString("tz", tz); }
+bool alive() { return prefs.getUChar("alive", 0) != 0; }
+void set_alive(bool on) { if (alive() != on) prefs.putUChar("alive", on ? 1 : 0); }
+String last_boot() { return prefs.getString("lastboot", ""); }
+void set_last_boot(const String& s) { prefs.putString("lastboot", s); }
+int epd_period_ms() { return prefs.getChar("epdp", 0); }
+void set_epd_period_ms(int ms) { prefs.putChar("epdp", (int8_t)ms); }
+bool bell() { return prefs.getBool("bell", true); }
+void set_bell(bool on) { prefs.putBool("bell", on); }
+int rotation() { return prefs.getChar("rot", -1); }
+void set_rotation(int r) { prefs.putChar("rot", (int8_t)r); }
+
+// "bk" + FNV-1a of the book's id: 10 characters.
+static String book_key(const String& book) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < book.length(); ++i) h = (h ^ (uint8_t)book[i]) * 16777619u;
+  char k[12];
+  snprintf(k, sizeof(k), "bk%08x", (unsigned)h);
+  return String(k);
+}
+
+uint32_t book_pos(const String& book) { return prefs.getUInt(book_key(book).c_str(), 0); }
+void set_book_pos(const String& book, uint32_t pos) {
+  String k = book_key(book);
+  if (prefs.getUInt(k.c_str(), UINT32_MAX) != pos) prefs.putUInt(k.c_str(), pos);
+}
+int reader_size(int def) { return prefs.getChar("rdsize", (int8_t)def); }
+void set_reader_size(int idx) { prefs.putChar("rdsize", (int8_t)idx); }
+int reader_opt(const char* key, int def) { return prefs.getShort(key, (int16_t)def); }
+void set_reader_opt(const char* key, int v) {
+  if (prefs.getShort(key, INT16_MIN) != v) prefs.putShort(key, (int16_t)v);
+}
+String web_last() { return prefs.getString("weblast", ""); }
+void set_web_last(const String& url) {
+  if (url.length() < 1000 && prefs.getString("weblast", "") != url) prefs.putString("weblast", url);
+}
+String reader_recent() { return prefs.getString("rdrecent", ""); }
+void set_reader_recent(const String& text) {
+  if (prefs.getString("rdrecent", "") != text) prefs.putString("rdrecent", text);
+}
+
+// hosts: "name user host port [jump]"
+std::vector<Host> hosts() {
+  std::vector<Host> out;
+  for (auto& l : lines("hosts")) {
+    auto f = fields(l);
+    if (f.size() < 4) continue;
+    Host h;
+    h.name = f[0];
+    h.user = f[1];
+    h.host = f[2];
+    h.port = (uint16_t)f[3].toInt();
+    if (f.size() > 4) h.jump = f[4];
+    out.push_back(h);
+  }
+  return out;
+}
+
+bool find_host(const String& name, Host& out) {
+  for (auto& h : hosts()) {
+    if (h.name == name) { out = h; return true; }
+  }
+  return false;
+}
+
+static void save_hosts(const std::vector<Host>& hs) {
+  std::vector<String> ls;
+  for (auto& h : hs) {
+    String l = h.name + " " + h.user + " " + h.host + " " + String(h.port);
+    if (h.jump.length()) l += " " + h.jump;
+    ls.push_back(l);
+  }
+  set_lines("hosts", ls);
+}
+
+void put_host(const Host& h) {
+  auto hs = hosts();
+  bool replaced = false;
+  for (auto& x : hs) {
+    if (x.name == h.name) { x = h; replaced = true; }
+  }
+  if (!replaced) hs.push_back(h);
+  save_hosts(hs);
+}
+
+bool remove_host(const String& name) {
+  auto hs = hosts();
+  size_t n = hs.size();
+  for (size_t i = 0; i < hs.size(); ++i) {
+    if (hs[i].name == name) { hs.erase(hs.begin() + i); break; }
+  }
+  if (hs.size() == n) return false;
+  save_hosts(hs);
+  return true;
+}
+
+// known: "host:port fingerprint..."
+std::vector<std::pair<String, String>> known_all() {
+  std::vector<std::pair<String, String>> out;
+  for (auto& l : lines("known")) {
+    int sp = l.indexOf(' ');
+    if (sp > 0) out.push_back({l.substring(0, sp), l.substring(sp + 1)});
+  }
+  return out;
+}
+
+String known(const String& hostport) {
+  for (auto& k : known_all()) {
+    if (k.first == hostport) return k.second;
+  }
+  return "";
+}
+
+static void save_known(const std::vector<std::pair<String, String>>& ks) {
+  std::vector<String> ls;
+  for (auto& k : ks) ls.push_back(k.first + " " + k.second);
+  set_lines("known", ls);
+}
+
+void set_known(const String& hostport, const String& fingerprint) {
+  auto ks = known_all();
+  bool replaced = false;
+  for (auto& k : ks) {
+    if (k.first == hostport) { k.second = fingerprint; replaced = true; }
+  }
+  if (!replaced) ks.push_back({hostport, fingerprint});
+  save_known(ks);
+}
+
+bool forget(const String& hostport) {
+  auto ks = known_all();
+  size_t n = ks.size();
+  for (size_t i = 0; i < ks.size(); ++i) {
+    if (ks[i].first == hostport) { ks.erase(ks.begin() + i); break; }
+  }
+  if (ks.size() == n) return false;
+  save_known(ks);
+  return true;
+}
+
+}  // namespace store

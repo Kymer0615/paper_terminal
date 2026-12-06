@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
+
+## [0.1.0] - 2026-12-06
+
+First public release.
+
+### Terminal
+- Standalone SSH client for the M5Stack PaperS3: WiFi, ed25519 device key (`keygen`, `pubkey`
+  with QR code), saved hosts with optional jump host (`host add ... via ...`), trust-on-first-use
+  host keys (`known`, `forget`), `~.` to disconnect.
+- xterm-256color terminal on libvterm: alternate screen, mouse reporting, bracketed paste,
+  256-line local scrollback, reflow on resize.
+- E-ink rendering: 1-bit fast updates (~30 ms per keystroke) followed by a 16-gray clean-up;
+  anti-aliased cell fonts in 8x16 / 10x20 / 12x24 / 14x28 / 16x32 with box drawing, Powerline,
+  braille and symbols; CJK from efont.
+- On-screen touch keyboard (letters, symbols, Fn page with F1-F12, navigation keys, font size,
+  rotation lock, refresh, paste); sticky and lockable modifiers; key repeat.
+- Automatic portrait / landscape from the IMU, or a locked rotation.
+- Sixel graphics (yazi, chafa, img2sixel, timg), DA1 / XTVERSION / pixel-size replies.
+- Clipboard: touch selection, OSC 52 from the host, Paste key, `clip`.
+- Terminal bell on the buzzer; `epd` frame period setting; `tz` time zone setting.
+
+### Tools (full build)
+- Reader `view`: txt (UTF-8 / UTF-16 / GBK), Markdown, EPUB, CBZ and pictures from the microSD
+  card or an SSH host, PDF rendered by the host; bookmarks, table of contents, reading positions,
+  layout settings.
+- Text web browser `web` with numbered links and DuckDuckGo search.
+- `ping`, `nslookup`, `scp` (also `-r` and host-to-host), `wget`.
+- microSD commands `cd pwd ls cat cp mv rm mkdir df`, Tab completion, zsh-like history saved on
+  the card.
+- `poweroff` with a custom cover picture (`cover`); the power button powers off the same way.
+
+### Build and install
+- Compile-time feature flags (`src/term/features.h`) and two PlatformIO environments, `full` and
+  `lite`.
+- Merged single images (`pio run -t mergebin`), GitHub Actions builds and releases, a browser
+  installer (ESP Web Tools) on GitHub Pages, M5Burner instructions.
+- Cell fonts regenerated from redistributable fonts only (Fira Mono Nerd Font, DejaVu, Noto Sans
+  Symbols / Symbols 2 / Math).

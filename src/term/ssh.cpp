@@ -1,0 +1,539 @@
+#include "ssh.h"
+
+#include <WiFi.h>
+#include <esp_heap_caps.h>
+#include <lwip/sockets.h>
+
+#include "store.h"
+#include "usblog.h"
+
+namespace term {
+
+// ---------------------------------------------------------------------------
+// Device key
+
+namespace sshkey {
+
+static ssh_key load_private() {
+  String b64 = store::private_key();
+  if (!b64.length()) return nullptr;
+  ssh_key key = nullptr;
+  if (ssh_pki_import_privkey_base64(b64.c_str(), nullptr, nullptr, nullptr, &key) != SSH_OK) return nullptr;
+  return key;
+}
+
+bool exists() { return store::private_key().length() > 0; }
+
+bool generate(String& error) {
+  // The hardware RNG is only a true RNG while the radio is on.
+  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  ssh_key key = nullptr;
+  if (ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key) != SSH_OK) {
+    error = "key generation failed";
+    return false;
+  }
+  char* b64 = nullptr;
+  int rc = ssh_pki_export_privkey_base64(key, nullptr, nullptr, nullptr, &b64);
+  ssh_key_free(key);
+  if (rc != SSH_OK || !b64) {
+    error = "private key export failed";
+    return false;
+  }
+  store::set_private_key(String(b64));
+  ssh_string_free_char(b64);
+  return true;
+}
+
+String public_line() {
+  ssh_key priv = load_private();
+  if (!priv) return "";
+  ssh_key pub = nullptr;
+  String out;
+  char* b64 = nullptr;
+  if (ssh_pki_export_privkey_to_pubkey(priv, &pub) == SSH_OK && ssh_pki_export_pubkey_base64(pub, &b64) == SSH_OK) {
+    out = String(ssh_key_type_to_char(ssh_key_type(pub))) + " " + b64 + " paperterminal";
+  }
+  if (b64) ssh_string_free_char(b64);
+  if (pub) ssh_key_free(pub);
+  ssh_key_free(priv);
+  return out;
+}
+
+static String fingerprint_of(ssh_key key) {
+  unsigned char* hash = nullptr;
+  size_t len = 0;
+  String out;
+  if (ssh_get_publickey_hash(key, SSH_PUBLICKEY_HASH_SHA256, &hash, &len) == SSH_OK) {
+    char* fp = ssh_get_fingerprint_hash(SSH_PUBLICKEY_HASH_SHA256, hash, len);
+    if (fp) { out = fp; ssh_string_free_char(fp); }
+    ssh_clean_pubkey_hash(&hash);
+  }
+  return out;
+}
+
+String fingerprint() {
+  ssh_key priv = load_private();
+  if (!priv) return "";
+  String fp = fingerprint_of(priv);
+  ssh_key_free(priv);
+  return fp;
+}
+
+}  // namespace sshkey
+
+// ---------------------------------------------------------------------------
+// Session
+
+static String err(ssh_session s) { return String(ssh_get_error(s)); }
+
+// Connects `s` (host options already set), verifies the host key and authenticates.
+bool SshClient::start_session(ssh_session s, const SshTarget& t, SshUi& ui) {
+  usb_printf("[ssh] connecting %s\r\n", t.hostport().c_str());
+  if (ssh_connect(s) != SSH_OK) {
+    ui.message(("connect failed: " + err(s) + "\r\n").c_str());
+    return false;
+  }
+
+  // Host key: trust on first use, refuse on change.
+  ssh_key srv = nullptr;
+  if (ssh_get_server_publickey(s, &srv) != SSH_OK) {
+    ui.message("could not read the server's host key\r\n");
+    return false;
+  }
+  String fp = String(ssh_key_type_to_char(ssh_key_type(srv))) + " " + sshkey::fingerprint_of(srv);
+  ssh_key_free(srv);
+  String known = store::known(t.hostport());
+  if (known.length() == 0) {
+    ui.message(("The authenticity of host '" + t.hostport() + "' can't be established.\r\n" +
+                "Host key fingerprint: " + fp + "\r\n").c_str());
+    if (!ui.confirm("Are you sure you want to continue connecting (yes/no)? ")) return false;
+    store::set_known(t.hostport(), fp);
+  } else if (known != fp) {
+    ui.message(("\r\n@@@ WARNING: HOST KEY FOR " + t.hostport() + " HAS CHANGED! @@@\r\n" +
+                "expected: " + known + "\r\n" + "received: " + fp + "\r\n" +
+                "Someone could be intercepting the connection. If the change is expected, run\r\n" +
+                "  forget " + t.hostport() + "\r\nand connect again.\r\n").c_str());
+    return false;
+  }
+
+  usb_printf("[ssh] authenticating %s (internal free %u, largest %u; stack left: this %u, bridge %u)\r\n",
+                t.hostport().c_str(), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                bridge_task_ ? (unsigned)uxTaskGetStackHighWaterMark(bridge_task_) : 0u);
+  int rc = ssh_userauth_publickey(s, nullptr, key_);
+  if (rc != SSH_AUTH_SUCCESS) {
+    ui.message(("authentication failed for " + t.user + "@" + t.hostport() +
+                " - is the device key in ~/.ssh/authorized_keys? (pubkey)\r\n").c_str());
+    return false;
+  }
+  return true;
+}
+
+static ssh_session new_session(const SshTarget& t) {
+  ssh_session s = ssh_new();
+  if (!s) return nullptr;
+  bool no = false;
+  long timeout = 15;
+  int port = t.port;
+  ssh_options_set(s, SSH_OPTIONS_PROCESS_CONFIG, &no);  // no ~/.ssh/config on this device
+  ssh_options_set(s, SSH_OPTIONS_HOST, t.host.c_str());
+  ssh_options_set(s, SSH_OPTIONS_USER, t.user.c_str());
+  ssh_options_set(s, SSH_OPTIONS_PORT, &port);
+  ssh_options_set(s, SSH_OPTIONS_TIMEOUT, &timeout);
+  return s;
+}
+
+// Jump host: outer session + direct-tcpip channel to the target, bridged to a loopback TCP
+// connection whose other end becomes the inner session's socket (libssh only speaks over fds).
+bool SshClient::open_jump(const SshTarget& jump, const SshTarget& target, SshUi& ui, int& fd) {
+  ui.message(("via " + jump.user + "@" + jump.hostport() + " ...\r\n").c_str());
+  jump_session_ = new_session(jump);
+  if (!jump_session_ || !start_session(jump_session_, jump, ui)) return false;
+  jump_channel_ = ssh_channel_new(jump_session_);
+  if (!jump_channel_ ||
+      ssh_channel_open_forward(jump_channel_, target.host.c_str(), target.port, "127.0.0.1", 22) != SSH_OK) {
+    ui.message(("jump host could not reach " + target.hostport() + ": " + err(jump_session_) + "\r\n").c_str());
+    return false;
+  }
+
+  int lst = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in a = {};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = 0;
+  socklen_t alen = sizeof(a);
+  if (lst < 0 || bind(lst, (sockaddr*)&a, sizeof(a)) || listen(lst, 1) || getsockname(lst, (sockaddr*)&a, &alen)) {
+    if (lst >= 0) ::close(lst);
+    ui.message("loopback socket failed\r\n");
+    return false;
+  }
+  int cli = socket(AF_INET, SOCK_STREAM, 0);
+  if (cli < 0 || connect(cli, (sockaddr*)&a, sizeof(a))) {
+    ::close(lst);
+    if (cli >= 0) ::close(cli);
+    ui.message("loopback connect failed\r\n");
+    return false;
+  }
+  bridge_fd_ = accept(lst, nullptr, nullptr);
+  ::close(lst);
+  if (bridge_fd_ < 0) {
+    ::close(cli);
+    ui.message("loopback accept failed\r\n");
+    return false;
+  }
+  int one = 1;
+  setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  setsockopt(bridge_fd_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  bridge_stop_ = false;
+  if (xTaskCreatePinnedToCore(&SshClient::bridge_main, "sshjump", 12 * 1024, this, 3, &bridge_task_, 1) != pdPASS) {
+    bridge_task_ = nullptr;  // without the bridge the inner session would only wait for its timeout
+    ::close(cli);
+    ui.message(("jump host bridge: out of memory (" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) +
+                " B internal block free)\r\n").c_str());
+    return false;
+  }
+  fd = cli;
+  return true;
+}
+
+// Owns jump_session_/jump_channel_ once started: pumps channel <-> loopback socket.
+void SshClient::bridge_main(void* arg) {
+  auto* self = static_cast<SshClient*>(arg);
+  static char a[2048], b[2048];
+  uint32_t busy_turns = 0;
+  while (!self->bridge_stop_) {
+    bool idle = true;
+    int n = ssh_channel_read_nonblocking(self->jump_channel_, a, sizeof(a), 0);
+    if (n > 0) {
+      idle = false;
+      for (int off = 0; off < n;) {
+        int k = send(self->bridge_fd_, a + off, n - off, 0);
+        if (k <= 0) goto done;
+        off += k;
+      }
+    } else if (n == SSH_ERROR || ssh_channel_is_eof(self->jump_channel_)) {
+      break;
+    }
+    int m = recv(self->bridge_fd_, b, sizeof(b), MSG_DONTWAIT);
+    if (m > 0) {
+      idle = false;
+      if (ssh_channel_write(self->jump_channel_, b, m) == SSH_ERROR) break;
+    } else if (m == 0) {
+      break;
+    }
+    // Higher priority than the UI and SSH I/O tasks on this core: never spin without a break,
+    // or a busy stream would starve them.
+    if (idle) vTaskDelay(pdMS_TO_TICKS(2));
+    else if (++busy_turns % 8 == 0) vTaskDelay(1);
+  }
+done:
+  shutdown(self->bridge_fd_, SHUT_RDWR);  // the inner session sees EOF
+  self->bridge_task_ = nullptr;
+  vTaskDelete(nullptr);
+}
+
+void SshClient::stop_bridge() {
+  if (bridge_task_) {
+    bridge_stop_ = true;
+    for (int i = 0; i < 200 && bridge_task_; ++i) vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  if (bridge_fd_ >= 0) { ::close(bridge_fd_); bridge_fd_ = -1; }
+  if (jump_channel_) { ssh_channel_free(jump_channel_); jump_channel_ = nullptr; }
+  if (jump_session_) { ssh_disconnect(jump_session_); ssh_free(jump_session_); jump_session_ = nullptr; }
+}
+
+bool SshClient::open(const SshTarget& target, const SshTarget* jump, SshUi& ui, int cols, int rows) {
+  close();
+  end_reason_ = "";
+  key_ = sshkey::load_private();
+  if (!key_) {
+    ui.message("no device key yet: run keygen first\r\n");
+    return false;
+  }
+  int fd = -1;
+  if (jump && !open_jump(*jump, target, ui, fd)) {
+    close();
+    return false;
+  }
+  ui.message(("connecting to " + target.user + "@" + target.hostport() + " ...\r\n").c_str());
+  session_ = new_session(target);
+  if (fd >= 0) ssh_options_set(session_, SSH_OPTIONS_FD, &fd);
+  if (!session_ || !start_session(session_, target, ui)) {
+    close();
+    return false;
+  }
+  channel_ = ssh_channel_new(session_);
+  if (!channel_ || ssh_channel_open_session(channel_) != SSH_OK ||
+      ssh_channel_request_pty_size(channel_, "xterm-256color", cols, rows) != SSH_OK ||
+      ssh_channel_request_shell(channel_) != SSH_OK) {
+    ui.message(("could not start a shell: " + err(session_) + "\r\n").c_str());
+    close();
+    return false;
+  }
+  ssh_channel_request_env(channel_, "LANG", "en_US.UTF-8");  // usually refused by sshd: harmless
+  start_io();
+  if (!io_active_) {
+    ui.message("could not start the I/O task\r\n");
+    close();
+    return false;
+  }
+  return true;
+}
+
+bool SshClient::begin() {
+  // Buffers in PSRAM: internal RAM is scarce and the key exchange needs lots of small blocks of it.
+  constexpr size_t RX = 32 * 1024, TX = 2048;
+  static StaticStreamBuffer_t rx_ctl, tx_ctl;
+  auto* rx_mem = (uint8_t*)heap_caps_malloc(RX + 1, MALLOC_CAP_SPIRAM);
+  auto* tx_mem = (uint8_t*)heap_caps_malloc(TX + 1, MALLOC_CAP_SPIRAM);
+  if (!rx_mem || !tx_mem) return false;
+  rx_ = xStreamBufferCreateStatic(RX, 1, rx_mem, &rx_ctl);
+  tx_ = xStreamBufferCreateStatic(TX, 1, tx_mem, &tx_ctl);
+  // The stack must be internal; a re-key runs the key exchange (mbedTLS) in this task.
+  if (rx_ && tx_) xTaskCreatePinnedToCore(&SshClient::io_main, "sshio", 24 * 1024, this, 2, &io_task_, 1);  // core 1, away from the EPD task
+  return io_task_ != nullptr;
+}
+
+void SshClient::start_io() {
+  if (!io_task_) return;
+  xStreamBufferReset(rx_);
+  xStreamBufferReset(tx_);
+  io_stop_ = false;
+  io_done_ = false;
+  resize_pending_ = false;
+  io_active_ = true;
+  xTaskNotifyGive(io_task_);
+}
+
+void SshClient::stop_io() {
+  if (!io_active_) return;
+  io_stop_ = true;
+  for (int i = 0; i < 400 && io_active_; ++i) vTaskDelay(pdMS_TO_TICKS(5));
+}
+
+// Owns session_/channel_ while a session is open; sleeps otherwise.
+void SshClient::io_main(void* arg) {
+  auto* self = static_cast<SshClient*>(arg);
+  static char in[4096];
+  char out[256];
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    if (!self->io_active_) continue;
+    ssh_channel ch = self->channel_;
+    uint32_t started = millis();
+    bool logged = false;
+    while (!self->io_stop_) {
+      if (!logged && millis() - started > 20000) {
+        logged = true;
+        usb_printf("[ssh] session: io stack left %u, bridge stack left %u, internal free %u, largest %u\r\n",
+                      (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                      self->bridge_task_ ? (unsigned)uxTaskGetStackHighWaterMark(self->bridge_task_) : 0u,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+      }
+      size_t m;
+      bool failed = false;
+      while ((m = xStreamBufferReceive(self->tx_, out, sizeof(out), 0)) > 0) {
+        if (ssh_channel_write(ch, out, m) == SSH_ERROR) {
+          self->end_reason_ = "error: " + err(self->session_);
+          failed = true;
+          break;
+        }
+      }
+      if (failed) break;
+      if (self->resize_pending_) {
+        self->resize_pending_ = false;
+        ssh_channel_change_pty_size(ch, self->resize_cols_, self->resize_rows_);
+      }
+      int n = ssh_channel_read_timeout(ch, in, sizeof(in), 0, 10);
+      if (n == 0) n = ssh_channel_read_nonblocking(ch, in, sizeof(in), 1);  // stderr
+      if (n > 0) {
+        for (int off = 0; off < n && !self->io_stop_;)
+          off += xStreamBufferSend(self->rx_, in + off, n - off, pdMS_TO_TICKS(20));
+        continue;
+      }
+      if (n == SSH_ERROR) {
+        self->end_reason_ = "error: " + err(self->session_);
+        break;
+      }
+      if (n == SSH_EOF || ssh_channel_is_eof(ch)) {
+        int st = ssh_channel_get_exit_status(ch);
+        self->end_reason_ = st >= 0 ? "remote shell exited with status " + String(st) : String("remote side closed the channel");
+        break;
+      }
+      if (!ssh_channel_is_open(ch)) {
+        self->end_reason_ = "channel closed";
+        break;
+      }
+    }
+    self->io_done_ = true;
+    self->io_active_ = false;
+  }
+}
+
+int SshClient::read(char* buf, size_t len) {
+  if (!channel_ || !rx_) return -1;
+  size_t n = xStreamBufferReceive(rx_, buf, len, 0);
+  if (n > 0) return (int)n;
+  return io_done_ ? -1 : 0;  // everything received was handed over first
+}
+
+bool SshClient::write(const char* data, size_t len) {
+  if (!channel_ || io_done_) return false;
+  for (size_t off = 0; off < len;) {
+    size_t k = xStreamBufferSend(tx_, data + off, len - off, pdMS_TO_TICKS(200));
+    if (k == 0) return false;
+    off += k;
+  }
+  return true;
+}
+
+void SshClient::resize(int cols, int rows) {
+  resize_cols_ = cols;
+  resize_rows_ = rows;
+  resize_pending_ = true;
+}
+
+void SshClient::close() {
+  stop_io();
+  if (channel_) {
+    ssh_channel_close(channel_);
+    ssh_channel_free(channel_);
+    channel_ = nullptr;
+  }
+  if (session_) {
+    ssh_disconnect(session_);
+    ssh_free(session_);
+    session_ = nullptr;
+  }
+  stop_bridge();
+  if (key_) { ssh_key_free(key_); key_ = nullptr; }
+}
+
+// ---------------------------------------------------------------------------
+// One-off commands
+
+bool SshClient::connect_exec(const SshTarget& target, const SshTarget* jump, SshUi& ui) {
+  disconnect();
+  end_reason_ = "";
+  key_ = sshkey::load_private();
+  if (!key_) {
+    ui.message("no device key yet: run keygen first\r\n");
+    return false;
+  }
+  int fd = -1;
+  if (jump && !open_jump(*jump, target, ui, fd)) {
+    close();
+    return false;
+  }
+  ui.message(("connecting to " + target.user + "@" + target.hostport() + " ...\r\n").c_str());
+  session_ = new_session(target);
+  if (session_ && fd >= 0) ssh_options_set(session_, SSH_OPTIONS_FD, &fd);
+  if (!session_ || !start_session(session_, target, ui)) {
+    close();
+    return false;
+  }
+  return true;
+}
+
+bool SshClient::exec_start(const char* cmd) {
+  exec_cancel();
+  exec_err_ = "";
+  exec_status_ = -1;
+  if (!session_) {
+    exec_err_ = "not connected";
+    return false;
+  }
+  // A non-interactive SSH command gets a minimal PATH (no Homebrew, no ~/.local/bin). `env` works
+  // the same under sh, bash, zsh and csh login shells; the commands used here are single programs.
+  String full = String("env PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin\" ") + cmd;
+  exec_ch_ = ssh_channel_new(session_);
+  if (!exec_ch_ || ssh_channel_open_session(exec_ch_) != SSH_OK ||
+      ssh_channel_request_exec(exec_ch_, full.c_str()) != SSH_OK) {
+    exec_err_ = "could not run the command: " + err(session_);
+    exec_cancel();
+    return false;
+  }
+  return true;
+}
+
+int SshClient::exec_poll(ExecSink sink, void* ctx) {
+  if (!exec_ch_) return exec_status_ >= 0 ? 1 : -1;
+  char buf[2048];
+  uint32_t start = millis();
+  // Drain what has arrived, but give the caller its loop back every ~30 ms.
+  while (millis() - start < 30) {
+    int n = ssh_channel_read_nonblocking(exec_ch_, buf, sizeof(buf), 0);
+    if (n > 0) {
+      if (!sink(ctx, buf, n)) {
+        exec_err_ = "output too large";
+        exec_cancel();
+        return -1;
+      }
+      continue;
+    }
+    if (n == SSH_ERROR) {
+      exec_err_ = "error: " + err(session_);
+      exec_cancel();
+      return -1;
+    }
+    int m = ssh_channel_read_nonblocking(exec_ch_, buf, sizeof(buf) - 1, 1);  // stderr
+    if (m > 0) {
+      buf[m] = 0;
+      if (exec_err_.length() < 400) exec_err_ += buf;
+      continue;
+    }
+    if (ssh_channel_is_eof(exec_ch_) || !ssh_channel_is_open(exec_ch_)) {
+      uint32_t code = 0;
+      char* sig = nullptr;
+      int rc = ssh_channel_get_exit_state(exec_ch_, &code, &sig, nullptr);
+      exec_status_ = rc == SSH_OK ? (sig ? 128 : (int)code) : 0;  // no status sent: the output ended normally
+      if (sig) ssh_string_free_char(sig);
+      ssh_channel_close(exec_ch_);
+      ssh_channel_free(exec_ch_);
+      exec_ch_ = nullptr;
+      return 1;
+    }
+    break;  // nothing more yet
+  }
+  return 0;
+}
+
+int SshClient::exec(const char* cmd, ExecSink sink, void* ctx, uint32_t timeout_ms) {
+  if (!exec_start(cmd)) return -1;
+  uint32_t start = millis();
+  for (;;) {
+    int r = exec_poll(sink, ctx);
+    if (r > 0) return exec_status_;
+    if (r < 0) return -1;
+    if (millis() - start > timeout_ms) {
+      exec_err_ = "timed out";
+      exec_cancel();
+      return -1;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+}
+
+bool SshClient::exec_write(const char* data, size_t len) {
+  return exec_ch_ && ssh_channel_write(exec_ch_, data, len) == (int)len;
+}
+
+void SshClient::exec_send_eof() {
+  if (exec_ch_) ssh_channel_send_eof(exec_ch_);
+}
+
+void SshClient::exec_cancel() {
+  if (!exec_ch_) return;
+  ssh_channel_close(exec_ch_);
+  ssh_channel_free(exec_ch_);
+  exec_ch_ = nullptr;
+}
+
+void SshClient::disconnect() {
+  exec_cancel();
+  close();
+}
+
+}  // namespace term

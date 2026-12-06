@@ -1,0 +1,77 @@
+// Persistent settings in NVS: WiFi credentials, the device SSH key, saved hosts and known host keys.
+#pragma once
+
+#include <Arduino.h>
+
+#include <vector>
+
+namespace store {
+
+struct Host {
+  String name;  // short alias, no spaces
+  String user;
+  String host;
+  uint16_t port = 22;
+  String jump;  // name of another saved host to go through (ProxyJump), or empty
+};
+
+void begin();
+
+bool wifi(String& ssid, String& pass);
+void set_wifi(const String& ssid, const String& pass);
+
+String private_key();  // OpenSSH private key text, empty if none
+void set_private_key(const String& key);
+
+// Custom BBQ20KBD key map (device text format), empty = built-in default. Only used with
+// PT_BBQ20KBD.
+String keymap();
+bool set_keymap(const String& text);
+
+// Display: terminal font (cell width in pixels, see font.h) and screen rotation (-1 = follow the
+// IMU, 0..3 = fixed quarter turns from the native landscape).
+int font_width(int def);
+void set_font_width(int w);
+// Time zone for the clock (POSIX TZ string, e.g. "CET-1CEST,M3.5.0,M10.5.0/3"), "" = UTC.
+String tz();
+void set_tz(const String& tz);
+// "Running" mark for the power button (see main.cpp) and what the last boot saw, for status.
+bool alive();
+void set_alive(bool on);
+String last_boot();
+void set_last_boot(const String& s);
+int epd_period_ms();  // 0 = default
+void set_epd_period_ms(int ms);
+bool bell();  // beep on BEL, default on
+void set_bell(bool on);
+int rotation();
+void set_rotation(int r);
+
+// E-book viewer: reading position per book (keyed by a hash of "sd:/path" or "host:path", as
+// NVS keys are at most 15 characters) and the text size index.
+uint32_t book_pos(const String& book);
+void set_book_pos(const String& book, uint32_t pos);
+int reader_size(int def);  // old six-step size index (read once to migrate to "rdpx")
+void set_reader_size(int idx);
+// Viewer settings as small integers under short NVS keys ("rdpx", "rdlh", ...); -1 = unset.
+int reader_opt(const char* key, int def);
+void set_reader_opt(const char* key, int v);
+// Recently opened books, one per line ("id<TAB>permille<TAB>title"), most recent first.
+String reader_recent();
+void set_reader_recent(const String& text);
+// Web browser: the last page opened (plain "web" goes back there).
+String web_last();
+void set_web_last(const String& url);
+
+std::vector<Host> hosts();
+bool find_host(const String& name, Host& out);
+void put_host(const Host& h);  // adds or replaces by name
+bool remove_host(const String& name);
+
+// Known host keys, keyed "host:port" -> "ssh-ed25519 SHA256:..."
+String known(const String& hostport);
+void set_known(const String& hostport, const String& fingerprint);
+bool forget(const String& hostport);
+std::vector<std::pair<String, String>> known_all();
+
+}  // namespace store

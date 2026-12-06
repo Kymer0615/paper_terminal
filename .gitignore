@@ -1,0 +1,24 @@
+# PlatformIO
+.pio/
+.vscode/
+
+# Source fonts for tools/mkfont.py (downloaded by tools/fetch_fonts.sh; licences in fonts/LICENSES.md)
+fonts/*
+!fonts/LICENSES.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Font previews and screenshots (docs/images/ is intentional)
+*.png
+!docs/images/*.png
+
+# Firmware images built locally
+*.bin
+
+.DS_Store
+
+dist/
