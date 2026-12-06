@@ -11,6 +11,9 @@
 
 #include "console.h"
 #include "console_tools.h"
+#if PT_LOCK
+#include "lock.h"
+#endif
 #include "picture.h"
 #include "sdcard.h"
 #include "store.h"
@@ -104,6 +107,17 @@ int Console::run_exec(SshClient& c, SshClient::ExecSink sink, void* ctx, uint32_
 // Cover file on the internal flash (LittleFS on the "spiffs" partition): "PTCV", u16 w, u16 h,
 // u8 orientation, 7 reserved bytes, then w*h 4-bit gray levels (high nibble first).
 static constexpr const char* COVER_FILE = "/cover.bin";
+#if PT_LOCK
+static constexpr const char* LOCK_COVER_FILE = "/cover_lock.bin";  // same format, shown while locked
+#endif
+
+static const char* cover_file(bool lock_cover) {
+#if PT_LOCK
+  if (lock_cover) return LOCK_COVER_FILE;
+#endif
+  (void)lock_cover;
+  return COVER_FILE;
+}
 
 static bool flash_fs() {
   static bool mounted = false;
@@ -154,11 +168,13 @@ uint8_t* Console::fetch_file(const String& spec, size_t& len, String& err, uint3
 #endif  // PT_COVER
 
 // Draws the stored cover (in its own orientation) or the default card. False if neither works.
-bool Console::draw_cover() {
+// lock_cover: the lock cover (or the default card), for a device whose lock is on.
+bool Console::draw_cover(bool lock_cover) {
   auto& c = view_->canvas();
 #if PT_COVER
-  if (flash_fs() && LittleFS.exists(COVER_FILE)) {
-    File f = LittleFS.open(COVER_FILE, "r");
+  const char* file = cover_file(lock_cover);
+  if (flash_fs() && LittleFS.exists(file)) {
+    File f = LittleFS.open(file, "r");
     uint8_t h[16];
     if (f && f.read(h, 16) == 16 && memcmp(h, "PTCV", 4) == 0) {
       int w = h[4] | h[5] << 8, ht = h[6] | h[7] << 8;
@@ -186,7 +202,8 @@ bool Console::draw_cover() {
   c.setFont(&fonts::FreeSansBold24pt7b);
   c.drawString("PaperTerminal", W / 2, H / 2 - 30);
   c.setFont(&fonts::FreeSans12pt7b);
-  c.drawString("powered off - press the power button to start", W / 2, H / 2 + 30);
+  c.drawString(lock_cover ? "locked - press the power button to start" : "powered off - press the power button to start",
+               W / 2, H / 2 + 30);
   c.setTextDatum(textdatum_t::top_left);
   return true;
 }
@@ -194,14 +211,14 @@ bool Console::draw_cover() {
 #if PT_COVER
 // Renders a JPEG/PNG the way the panel will show it and stores it as the cover. Leaves the
 // rendered picture on the canvas (in the cover's orientation).
-bool Console::save_cover(const uint8_t* data, size_t len, String& err) {
+bool Console::save_cover(const uint8_t* data, size_t len, String& err, bool lock_cover) {
   int iw = 0, ih = 0;
   if (!picture_size(data, len, iw, ih)) { err = "not a JPEG/PNG picture"; return false; }
   if (!flash_fs()) { err = "internal flash storage not available"; return false; }
   Orient o = ih > iw ? O_PORT : O_LAND;  // the picture's own shape decides
   view_->set_orientation(o);
   if (!picture_render(view_, data, len, err)) return false;
-  File f = LittleFS.open(COVER_FILE, "w");
+  File f = LittleFS.open(cover_file(lock_cover), "w");
   const int W = view_->width(), H = view_->height();
   uint8_t h[16] = {'P', 'T', 'C', 'V', (uint8_t)W, (uint8_t)(W >> 8), (uint8_t)H, (uint8_t)(H >> 8), (uint8_t)o};
   bool ok = f && f.write(h, 16) == 16;
@@ -242,6 +259,20 @@ void Console::update_cover_auto() {
   heap_caps_free(data);
 }
 
+// Shows the stored cover until a key, then the terminal again.
+void Console::cover_preview(bool lock_cover, const char* done) {
+  draw_cover(lock_cover);
+  view_->clean_refresh();
+  for (;;) {  // preview until a key
+    char buf[16];
+    if (read_(buf, sizeof(buf)) > 0) break;
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  disp_->redraw();
+  view_->clean_refresh();
+  vt_->print(done);
+}
+
 void Console::cmd_cover(const std::vector<String>& a) {
   if (!disp_) return;
   if (a.size() < 2) {
@@ -249,11 +280,49 @@ void Console::cmd_cover(const std::vector<String>& a) {
     String src = store::cover_auto();
     vt_->printf("power-off cover: %s\r\n", has ? "custom picture" : "default card");
     if (src.length()) vt_->printf("updated at power-off from %s\r\n", src.c_str());
+#if PT_LOCK
+    bool has_lock = flash_fs() && LittleFS.exists(LOCK_COVER_FILE);
+    vt_->printf("lock cover: %s%s\r\n", has_lock ? "custom picture" : "default card",
+                lock::enabled() ? " (the lock is on: shown instead, without cover auto)" : " (shown while the lock is on)");
+#endif
     vt_->print("cover <picture | host:picture>   set it (JPEG/PNG)\r\n"
                "cover auto <host:picture> | off  fetch it again at every poweroff\r\n"
                "cover show | cover off           preview / back to the default card\r\n");
+#if PT_LOCK
+    vt_->print("cover lock <picture | host:picture> | show | off   the cover while the lock is on\r\n");
+#endif
     return;
   }
+#if PT_LOCK
+  if (a[1] == "lock") {
+    if (a.size() < 3) {
+      bool has_lock = flash_fs() && LittleFS.exists(LOCK_COVER_FILE);
+      vt_->printf("lock cover: %s\r\n", has_lock ? "custom picture" : "default card");
+      vt_->print("cover lock <picture | host:picture> | show | off\r\n");
+      return;
+    }
+    if (a[2] == "off") {
+      if (flash_fs()) LittleFS.remove(LOCK_COVER_FILE);
+      vt_->print("lock cover: default card\r\n");
+      return;
+    }
+    if (a[2] != "show") {
+      size_t len;
+      String err;
+      uint8_t* data = fetch_file(a[2], len, err);
+      if (!data) { vt_->printf("cover lock: %s\r\n", err.c_str()); return; }
+      bool ok = save_cover(data, len, err, true);
+      heap_caps_free(data);
+      if (!ok) {
+        disp_->redraw();
+        vt_->printf("cover lock: %s\r\n", err.c_str());
+        return;
+      }
+    }
+    cover_preview(true, a[2] == "show" ? "\r\n" : "lock cover saved: shown at power-off while the lock is on\r\n");
+    return;
+  }
+#endif
   if (a[1] == "auto") {
     if (a.size() < 3) {
       String src = store::cover_auto();
@@ -288,16 +357,7 @@ void Console::cmd_cover(const std::vector<String>& a) {
       return;
     }
   }
-  draw_cover();
-  view_->clean_refresh();
-  for (;;) {  // preview until a key
-    char buf[16];
-    if (read_(buf, sizeof(buf)) > 0) break;
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
-  disp_->redraw();
-  view_->clean_refresh();
-  vt_->print(a[1] == "show" ? "\r\n" : "cover saved: shown when you run poweroff\r\n");
+  cover_preview(false, a[1] == "show" ? "\r\n" : "cover saved: shown when you run poweroff\r\n");
 }
 #endif  // PT_COVER
 
@@ -307,11 +367,18 @@ void Console::cmd_poweroff(const std::vector<String>&) { power_off(); }
 // into deep sleep instead (standby: the cover stays, the power button starts it again).
 void Console::power_off(bool refresh_cover) {
   if (ssh_->is_open()) ssh_->close();
+#if PT_LOCK
+  // Locked: the lock cover, never the "cover auto" picture (it may show private things).
+  const bool locked = lock::enabled();
+  lock::save();  // the lockout seconds left
+#else
+  const bool locked = false;
+#endif
 #if PT_COVER
-  if (refresh_cover) update_cover_auto();
+  if (refresh_cover && !locked) update_cover_auto();
 #endif
   WiFi.disconnect(true);
-  draw_cover();
+  draw_cover(locked);
   view_->clean_refresh();
   view_->wait();  // the picture must be on the glass before the power goes
   store::set_alive(false);  // the next start is a real one (see main.cpp)

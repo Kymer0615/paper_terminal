@@ -63,9 +63,15 @@ the core commands (wifi, keygen/pubkey, hosts, ssh, font, rotate, ...). Optional
 `web.cpp`. `features.h` lists the build flags; `help`, Tab completion and the command dispatcher
 use the same flags.
 
+`lock.cpp` (`PT_LOCK`) is the screen lock: the passcode check (salted, iterated SHA-256 in NVS,
+attempt counter and lockout countdown that survive restarts), the lock screen (a full-screen PIN
+keypad read straight from the touch panel, or a masked field above the touch keyboard) and the
+`lock` command. While it is up, `main.cpp` runs only the lock screen's loop: the terminal is not
+drawn and no keys reach the console or the SSH session. At boot it comes before WiFi.
+
 Persistent settings (WiFi, device key, hosts, known host keys, font, rotation, reader settings)
-are in NVS (`store.cpp`). Bookmarks and the cover picture are files on LittleFS in the `spiffs`
-partition.
+are in NVS (`store.cpp`). Bookmarks and the cover pictures (`/cover.bin`, `/cover_lock.bin`) are
+files on LittleFS in the `spiffs` partition.
 
 ## Reader and browser (`PT_VIEW`, `PT_WEB`)
 

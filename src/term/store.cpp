@@ -114,6 +114,40 @@ void set_reader_recent(const String& text) {
   if (prefs.getString("rdrecent", "") != text) prefs.putString("rdrecent", text);
 }
 
+#if PT_LOCK
+// Keys: lktype, lksalt, lkhash, lkrounds, lkon, lkfail, lkwait (NVS keys: at most 15 characters).
+bool lock_data(LockData& d) {
+  d = LockData();
+  d.type = prefs.getUChar("lktype", 0);
+  if (!d.type) return false;
+  if (prefs.getBytes("lksalt", d.salt, sizeof(d.salt)) != sizeof(d.salt) ||
+      prefs.getBytes("lkhash", d.hash, sizeof(d.hash)) != sizeof(d.hash)) {
+    d.type = 0;
+    return false;
+  }
+  d.rounds = prefs.getUInt("lkrounds", 0);
+  return d.rounds > 0 && d.rounds <= 1000000;
+}
+
+void set_lock_data(const LockData& d) {
+  prefs.putBytes("lksalt", d.salt, sizeof(d.salt));
+  prefs.putBytes("lkhash", d.hash, sizeof(d.hash));
+  prefs.putUInt("lkrounds", d.rounds);
+  prefs.putUChar("lktype", d.type);  // last: it marks the record complete
+}
+
+bool lock_on() { return prefs.getUChar("lkon", 0) != 0; }
+void set_lock_on(bool on) { prefs.putUChar("lkon", on ? 1 : 0); }
+int lock_fails() { return prefs.getUShort("lkfail", 0); }
+void set_lock_fails(int n) {
+  if (lock_fails() != n) prefs.putUShort("lkfail", (uint16_t)std::min(n, 65535));
+}
+uint32_t lock_wait() { return prefs.getUInt("lkwait", 0); }
+void set_lock_wait(uint32_t s) {
+  if (lock_wait() != s) prefs.putUInt("lkwait", s);
+}
+#endif  // PT_LOCK
+
 // hosts: "name user host port [jump]"
 std::vector<Host> hosts() {
   std::vector<Host> out;

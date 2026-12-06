@@ -52,7 +52,17 @@ static const KeyDef FN1[] = {{"Esc", "ESC", 2}, {"F1", "F1", 2}, {"F2", "F2", 2}
 static const KeyDef FN2[] = {{"Tab", "TAB", 2}, {"Ins", "INS", 2}, {"Del", "DEL", 2}, {"Home", "HOME", 2},
                              {"End", "END", 2}, {"PgUp", "PGUP", 2}, {"PgDn", "PGDN", 2}, {"<", "<", 2},
                              {">", ">", 2}, {"?", "?", 2}, {"", "BS", 2}, {"", "ENTER", 4}, END_ROW};
-#if PT_CLIPBOARD
+#if PT_LOCK && PT_CLIPBOARD  // every key 2 half units: Shift and Paste gave one each to Lock
+static const KeyDef FN3[] = {{"", "@SHIFT", 2}, {",", ",", 2}, {".", ".", 2}, {"/", "/", 2},
+                             {"^C", "^C", 2}, {"^D", "^D", 2}, {"^Z", "^Z", 2}, {"Lock", "@LOCK", 2},
+                             {"A-", "@FONT-", 2}, {"A+", "@FONT+", 2}, {"Rot", "@ROT", 2},
+                             {"Rfsh", "@REFRESH", 2}, {"Paste", "@PASTE", 2}, END_ROW};
+#elif PT_LOCK
+static const KeyDef FN3[] = {{"", "@SHIFT", 2}, {",", ",", 2}, {".", ".", 2}, {"/", "/", 2},
+                             {"^C", "^C", 2}, {"^D", "^D", 2}, {"^Z", "^Z", 2}, {"Lock", "@LOCK", 2},
+                             {"A-", "@FONT-", 2}, {"A+", "@FONT+", 2}, {"Rot", "@ROT", 2},
+                             {"Rfsh", "@REFRESH", 4}, END_ROW};
+#elif PT_CLIPBOARD
 static const KeyDef FN3[] = {{"", "@SHIFT", 3}, {",", ",", 2}, {".", ".", 2}, {"/", "/", 2},
                              {"^C", "^C", 2}, {"^D", "^D", 2}, {"^Z", "^Z", 2}, {"A-", "@FONT-", 2},
                              {"A+", "@FONT+", 2}, {"Rot", "@ROT", 2}, {"Rfsh", "@REFRESH", 2},
@@ -86,6 +96,12 @@ void TouchKeyboard::show() {
   visible_ = true;
   for (auto& t : touches_) t = Touch();
   if (on_layout_) on_layout_();
+}
+
+void TouchKeyboard::home() {
+  page_ = P_ABC;
+  for (auto& t : touches_) t = Touch();
+  for (auto& m : mods_) m = ModState();
 }
 
 void TouchKeyboard::hide() {
@@ -426,6 +442,7 @@ void TouchKeyboard::release(const Key* key, uint32_t held_ms) {
     else if (!strcmp(a, "@FONT+")) on_command_(CMD_FONT_BIGGER);
     else if (!strcmp(a, "@ROT")) on_command_(CMD_ROTATION_LOCK);
     else if (!strcmp(a, "@PASTE")) on_command_(CMD_PASTE);
+    else if (!strcmp(a, "@LOCK")) on_command_(CMD_LOCK);
     return;
   }
   draw();

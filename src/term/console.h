@@ -1,7 +1,8 @@
 // Local command line shown when no SSH session is running: WiFi, keys, hosts, ssh, and the
 // optional tools (see features.h). console.cpp has the line editor, history, Tab completion and
 // the core commands; console_tools.cpp the shared helpers, power off and the cover; net_tools.cpp
-// ping / nslookup / scp / wget; sd_files.cpp the microSD file commands; web.cpp the browser.
+// ping / nslookup / scp / wget; sd_files.cpp the microSD file commands; web.cpp the browser;
+// lock.cpp the screen lock.
 #pragma once
 
 #include <Arduino.h>
@@ -32,6 +33,9 @@ struct DisplayHooks {
   // them while on. Afterwards, redraw() repaints it.
   void (*fullscreen)(bool on);
   bool (*statusbar)(int on);    // status bar: 1 on, 0 off, -1 query; returns the state
+#if PT_LOCK
+  void (*lock_now)();           // shows the lock screen; returns once the passcode was entered
+#endif
 };
 
 struct Progress;
@@ -50,6 +54,10 @@ class Console : public SshUi {
   void feed(const char* data, size_t len);  // keystrokes while no session is open
   void poll();                              // background status (WiFi changes)
   void pump();                              // render + push the screen (while blocking)
+#if PT_LOCK
+  // Runs a command as if typed (the Fn page's Lock key), keeping the half-typed line.
+  void run_command(const String& line);
+#endif
 
   bool mirror_all = false;  // also copy SSH session output to USB serial (PT_DEBUG "mirror")
 
@@ -80,6 +88,14 @@ class Console : public SshUi {
   void cmd_tz(const std::vector<String>& a);
   void cmd_date(const std::vector<String>& a);
   void cmd_statusbar(const std::vector<String>& a);
+#if PT_LOCK
+  // lock.cpp
+  void cmd_lock(const std::vector<String>& a);
+  bool lock_verify();
+  bool lock_new_passcode();
+  bool lock_turn_on();
+  String read_secret(const char* prompt);
+#endif
   bool tz_pick(const String& query);   // search the built-in list, ask when several match
   void tz_set(const String& posix, const String& name);
   void tz_detect();
@@ -121,18 +137,22 @@ class Console : public SshUi {
   void cmd_clip(const std::vector<String>& a);
   void cmd_poweroff(const std::vector<String>& a);
  public:
-  void power_off(bool refresh_cover = true);  // cover, then off (battery) or deep sleep (USB power); does not return
+  // Cover, then off (battery) or deep sleep (USB power); does not return. With the lock on, the
+  // lock cover instead (and no "cover auto" refresh).
+  void power_off(bool refresh_cover = true);
  private:
-  bool draw_cover();
+  bool draw_cover(bool lock_cover = false);
   uint8_t* fetch_file(const String& spec, size_t& len, String& err, uint32_t timeout_ms = 0);
-  bool save_cover(const uint8_t* data, size_t len, String& err);  // picture -> /cover.bin
+  // picture -> /cover.bin (or /cover_lock.bin, the cover shown while the lock is on)
+  bool save_cover(const uint8_t* data, size_t len, String& err, bool lock_cover = false);
+  void cover_preview(bool lock_cover, const char* done);
   void update_cover_auto();  // fetch the "cover auto" picture before powering off
   void scp_recursive(const String& src, const String& dst, bool src_remote, const SshTarget& t, const SshTarget* j,
                      const String& rpath);
   bool upload(SshClient& c, const String& rpath, const uint8_t* mem, size_t len, fs::File* f, Progress& p);
   void cmd_view(const std::vector<String>& a);
   void cmd_web(const std::vector<String>& a);  // web.cpp
-  String read_line_blocking(bool echo);
+  String read_line_blocking(bool echo, bool mask = false);  // mask: a * per character
 
   Vt* vt_ = nullptr;
   View* view_ = nullptr;

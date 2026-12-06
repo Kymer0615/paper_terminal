@@ -5,6 +5,8 @@
 
 #include <vector>
 
+#include "features.h"
+
 namespace store {
 
 struct Host {
@@ -68,6 +70,26 @@ void set_reader_recent(const String& text);
 // Web browser: the last page opened (plain "web" goes back there).
 String web_last();
 void set_web_last(const String& url);
+
+#if PT_LOCK
+// Screen lock (lock.cpp). Never the passcode itself: its type (0 none, 1 PIN, 2 password), a random
+// salt and the iterated SHA-256 of it. Plus the on/off switch, the wrong attempts in a row and the
+// lockout seconds still to wait.
+struct LockData {
+  uint8_t type = 0;
+  uint8_t salt[16] = {0};
+  uint8_t hash[32] = {0};
+  uint32_t rounds = 0;
+};
+bool lock_data(LockData& d);  // false = no passcode set
+void set_lock_data(const LockData& d);
+bool lock_on();
+void set_lock_on(bool on);
+int lock_fails();
+void set_lock_fails(int n);
+uint32_t lock_wait();
+void set_lock_wait(uint32_t s);
+#endif
 
 std::vector<Host> hosts();
 bool find_host(const String& name, Host& out);

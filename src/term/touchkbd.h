@@ -26,7 +26,7 @@ class TouchKeyboard {
   };
   using LayoutFn = void (*)();  // keyboard shown/hidden: the terminal must re-layout
   // Extra functions on the Fn page.
-  enum Command : uint8_t { CMD_REFRESH, CMD_FONT_SMALLER, CMD_FONT_BIGGER, CMD_ROTATION_LOCK, CMD_PASTE };
+  enum Command : uint8_t { CMD_REFRESH, CMD_FONT_SMALLER, CMD_FONT_BIGGER, CMD_ROTATION_LOCK, CMD_PASTE, CMD_LOCK };
   using CommandFn = void (*)(Command c);
   using LockedFn = bool (*)();  // rotation lock state, for the key's look
 
@@ -46,6 +46,7 @@ class TouchKeyboard {
 
   void show();
   void hide();
+  void home();  // back to the letters page, modifiers off (redrawn with the next draw())
   bool visible() const { return visible_; }
   // Height it takes at the bottom of the screen when visible (depends on the orientation).
   int height() const;

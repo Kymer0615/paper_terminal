@@ -19,6 +19,9 @@
 #endif
 #include "ssh.h"
 #include "store.h"
+#if PT_LOCK
+#include "lock.h"
+#endif
 #include "usblog.h"
 #include "touchkbd.h"
 #include "statusbar.h"
@@ -53,6 +56,12 @@ static String g_term_out;  // bytes from libvterm's keyboard encoder / query rep
 static String g_ssh_end_reason;
 static bool g_debug_timing = true;  // log slow UI loop iterations to USB serial
 static bool g_fullscreen = false;   // a console page (the viewer) reads the touches itself
+#if PT_LOCK
+static LockScreen g_lock;
+static bool g_locked = false;              // the lock screen is up: nothing else gets input
+static bool g_boot_locked = false;         // locked at boot: WiFi and the console wait for the passcode
+static bool g_lock_key = false;            // Lock on the Fn page, handled in the UI loop
+#endif
 
 // Terminal bell -> the PaperS3 buzzer, like a Mac terminal's alert sound (rate-limited).
 static bool g_bell_on = true;
@@ -94,6 +103,13 @@ static void receive_keymap() {
   uint8_t len_b[4];
   if (!serial_read_exact(len_b, 4, 1000)) return;
   uint32_t len = len_b[0] | len_b[1] << 8 | len_b[2] << 16 | (uint32_t)len_b[3] << 24;
+#if PT_LOCK
+  if (g_locked) {  // nothing changes behind the lock screen (the payload is still read, not typed)
+    if (len <= 3800) { std::unique_ptr<uint8_t[]> skip(new uint8_t[len + 1]); serial_read_exact(skip.get(), len, 3000); }
+    Serial.print("PTKEYMAP ERROR locked\r\n");
+    return;
+  }
+#endif
   if (len == 0) {
     store::set_keymap("");
     g_keymap.load_default();
@@ -137,7 +153,14 @@ static int read_keys(char* buf, size_t len) {
 #endif
       if (c == 'T') {  // simulated touch: u16 x, u16 y (panel coordinates), u8 0 up / 1 down / 2 move
         uint8_t ev[5];
-        if (serial_read_exact(ev, 5, 200)) g_touch.inject(ev[0] | ev[1] << 8, ev[2] | ev[3] << 8, ev[4]);
+        if (!serial_read_exact(ev, 5, 200)) continue;
+#if PT_LOCK
+        if (g_locked && g_fullscreen) {  // the PIN keypad
+          g_lock.inject(ev[0] | ev[1] << 8, ev[2] | ev[3] << 8, ev[4]);
+          continue;
+        }
+#endif
+        g_touch.inject(ev[0] | ev[1] << 8, ev[2] | ev[3] << 8, ev[4]);
         continue;
       }
       buf[n++] = 0;
@@ -196,6 +219,15 @@ static void relayout() {
   g_bar.draw();
   g_vt.resize(g_view.rows(), g_view.cols());
   if (g_ssh.is_open()) g_ssh.resize(g_view.cols(), g_view.rows());
+#if PT_LOCK
+  if (g_locked) {  // the lock screen instead of the terminal (the PIN keypad takes the keyboard's place too)
+    bool kb = !g_lock.pad() && g_touch.visible();
+    if (kb) g_touch.draw();
+    g_lock.draw(g_bar.height(), g_view.height() - (kb ? g_touch.height() : 0));
+    if (rotated) g_view.clean_refresh();
+    return;
+  }
+#endif
   g_touch.draw();
   g_vt.render();
   if (rotated) g_view.clean_refresh();
@@ -226,6 +258,9 @@ static void on_clipboard(const String& text) {  // OSC 52 from the host
 
 // Long press + drag on the terminal: select cells, copy on lift.
 static void on_touch_select(int phase, int x, int y) {
+#if PT_LOCK
+  if (g_locked) return;
+#endif
   static VTermPos anchor;
   VTermPos p;
   g_view.cell_at(x, y, p.row, p.col);
@@ -245,6 +280,9 @@ static void on_touch_select(int phase, int x, int y) {
 
 // Vertical drag on the terminal: lines > 0 = towards older content.
 static void on_touch_scroll(int lines) {
+#if PT_LOCK
+  if (g_locked) return;
+#endif
   if (g_vt.mouse_reporting()) {
     g_vt.wheel(lines);  // the app scrolls itself (yazi, tmux/byobu, less --mouse, vim mouse=a)
   } else if (g_vt.altscreen()) {
@@ -292,6 +330,9 @@ static void set_rotation(int r) {  // -1 auto, 0..3 fixed, 4 = lock the current 
 static bool rotation_locked() { return g_rot_setting >= 0; }
 
 static void on_touch_command(TouchKeyboard::Command c) {
+#if PT_LOCK
+  if (g_locked && (c == TouchKeyboard::CMD_PASTE || c == TouchKeyboard::CMD_LOCK)) return;
+#endif
   switch (c) {
     case TouchKeyboard::CMD_REFRESH: g_view.clean_refresh(); break;
     case TouchKeyboard::CMD_FONT_SMALLER: step_font(-1, 0); break;
@@ -299,6 +340,9 @@ static void on_touch_command(TouchKeyboard::Command c) {
     case TouchKeyboard::CMD_ROTATION_LOCK: set_rotation(g_rot_setting >= 0 ? -1 : 4); break;
 #if PT_CLIPBOARD
     case TouchKeyboard::CMD_PASTE: paste_clipboard(); break;
+#endif
+#if PT_LOCK
+    case TouchKeyboard::CMD_LOCK: g_lock_key = true; break;  // not from inside the touch poll
 #endif
     default: break;
   }
@@ -349,8 +393,15 @@ static bool statusbar_hook(int on) {
   return g_bar.enabled();
 }
 
+#if PT_LOCK
+static void run_lock();
+static const DisplayHooks g_display_hooks = {&font_info, &step_font, &rotation_info, &set_rotation, &relayout,
+                                             &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook,
+                                             &run_lock};
+#else
 static const DisplayHooks g_display_hooks = {&font_info, &step_font, &rotation_info, &set_rotation, &relayout,
                                              &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook};
+#endif
 
 // Gravity -> orientation, with hysteresis: the in-plane component must clearly point one way, the
 // device must not lie flat, and the reading must hold for a moment.
@@ -433,13 +484,70 @@ static void forward_keys(const char* buf, int n) {
   }
 }
 
+// WiFi, the banner and the prompt: at boot, or once the passcode was entered.
+static void start_console() {
+  String ssid, pass;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  if (store::wifi(ssid, pass)) WiFi.begin(ssid.c_str(), pass.c_str());
+  g_console.banner();
+  usb_printf("[boot] reset reason %d\r\n", (int)g_reset_reason);
+  g_console.prompt();
+}
+
+#if PT_LOCK
+// The lock screen: blocks the UI task until the passcode is entered. Nothing else runs meanwhile
+// (an open SSH session just waits) and keys from every source go to the passcode field only.
+static void run_lock() {
+  g_locked = true;
+  g_term_out = "";  // nothing typed before goes into the passcode (or after it, to the terminal)
+#if PT_CLIPBOARD
+  g_vt.clear_selection();
+#endif
+  g_lock.start(lock::type() == lock::PIN);
+  g_fullscreen = g_lock.pad();  // the PIN keypad reads the touch panel itself
+  g_touch.home();
+  if (!g_lock.pad() && !g_touch.visible() && !hw_keyboard()) g_touch.show();
+  relayout();
+  g_view.clean_refresh();  // a full flashing refresh: no ghost of the terminal stays on the glass
+  usb_printf("[lock] locked\r\n");
+  for (;;) {
+    char keys[64];
+    int n = read_input(keys, sizeof(keys));
+    if (g_lock.keys(keys, n) || g_lock.poll_touch()) break;
+    poll_imu();
+    static uint32_t next_bar = 0;
+    if ((int32_t)(millis() - next_bar) >= 0) {
+      next_bar = millis() + 500;
+      g_bar.tick("locked");
+    }
+    g_lock.tick();
+    g_view.tick();
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  g_locked = false;
+  g_fullscreen = false;
+  g_term_out = "";
+  usb_printf("[lock] unlocked\r\n");
+  relayout();
+  g_view.clean_refresh();
+}
+#endif  // PT_LOCK
+
 static void ui_task(void*) {
   // Power button pressed while running (see setup): power off from here, not from setup(). The
   // "cover auto" refresh needs SSH, whose key exchange overflows the 8 KB setup/loop task stack.
+  // With the lock on it shows the lock cover, without asking for the passcode.
   if (g_power_key) {
     usb_printf("[boot] power button (reset reason %d): powering off\r\n", (int)g_reset_reason);
     g_console.power_off();  // refreshes a "cover auto" picture first (WiFi + SSH, up to ~20 s)
   }
+#if PT_LOCK
+  if (g_boot_locked) {  // the passcode first; WiFi, the console and SSH only after it
+    run_lock();
+    start_console();
+  }
+#endif
   bool was_open = false;
 #if PT_BBQ20KBD
   bool had_kbd = g_kbd.connected();
@@ -449,6 +557,17 @@ static void ui_task(void*) {
     char keys[256];
     uint32_t t0 = millis();
     int nk = read_input(keys, sizeof(keys));
+#if PT_LOCK
+    lock::tick();  // a lockout started from the console counts down here
+    if (g_lock_key) {  // Lock on the Fn page: lock now, or (lock off) set it up in the console
+      g_lock_key = false;
+      if (lock::enabled()) run_lock();
+      else if (!g_ssh.is_open()) g_console.run_command("lock on");
+      else on_bell();  // the terminal belongs to the session: "lock on" in the console
+      g_lock_key = false;  // pressed again while that ran: already handled
+      t0 = millis();       // not a slow loop iteration
+    }
+#endif
     uint32_t t1 = millis();
     uint32_t ssh_bytes = 0;
 #if PT_BBQ20KBD
@@ -598,6 +717,10 @@ void setup() {
 #endif
   g_bar.begin(&g_view);
   g_bar.set_enabled(store::statusbar());
+#if PT_LOCK
+  g_lock.begin(&g_view);
+  g_boot_locked = lock::enabled();
+#endif
   g_touch.begin(&g_view, g_vt.vterm(), &on_touch_layout, &on_touch_command, &rotation_locked);
   g_touch.set_scroll_handler(&on_touch_scroll);
 #if PT_CLIPBOARD
@@ -613,14 +736,11 @@ void setup() {
   if (!hw_keyboard()) g_touch.show();  // also lays out the screen
   else relayout();
 
-  String ssid, pass;
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  if (store::wifi(ssid, pass)) WiFi.begin(ssid.c_str(), pass.c_str());
-
-  g_console.banner();
-  usb_printf("[boot] reset reason %d\r\n", (int)g_reset_reason);
-  g_console.prompt();
+#if PT_LOCK
+  if (!g_boot_locked) start_console();  // locked: in the UI task, after the passcode
+#else
+  start_console();
+#endif
   store::set_alive(true);  // from here on a power-on reset means the power button
   // libssh (key exchange, mbedTLS) needs a deep stack; keep it in internal RAM because NVS
   // writes disable the PSRAM cache.

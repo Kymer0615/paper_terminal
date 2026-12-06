@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Screen lock (`PT_LOCK`, on in both builds): `lock on|off|now|passcode` with a PIN (4-16 digits, full-screen number pad) or a password (6-32 letters and digits, masked field above the touch keyboard). Asked for at every start before WiFi connects; Lock key on the Fn page; 5 free wrong attempts, then lockouts of 1, 5, 15 and 60 minutes that survive restarts and power cuts. Only a salted, iterated SHA-256 is stored.
+- `cover lock <picture> | show | off`: the power-off cover while the lock is on (`cover auto` is skipped then).
+- Fn page: every key on the third row is now 2 units wide to make room for Lock.
 - `cover auto <host>:<path>`: fetch the cover picture from a saved host at every poweroff (keeps the previous one on failure).
 - Status bar at the top (time, SSH host, WiFi signal, battery with charging mark); `statusbar on|off`.
 - Interactive `tz`: search ~80 built-in zones by city/country/zone name (English and Chinese), pick from a list, or `tz detect` by IP; new `date` command.

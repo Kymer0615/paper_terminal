@@ -10,6 +10,8 @@
 //   PT_COVER      custom power-off cover picture (poweroff itself, with the default card, is
 //                 always there)
 //   PT_CLIPBOARD  clipboard: touch selection, OSC 52 from the host, Paste key, "clip"
+//   PT_LOCK       screen lock: PIN or password at boot and on "lock now" / the Fn page's Lock key,
+//                 lockouts after wrong attempts, a separate power-off cover while locked
 //   PT_FONTS_ALL  all five cell sizes (8x16 10x20 12x24 14x28 16x32); 0 = only 12x24 and 16x32
 //   PT_BBQ20KBD   BBQ20KBD I2C keyboard (keyboard.cpp / keymap.cpp, not part of this repository)
 //   PT_DEBUG      developer commands (bench, mirror)
@@ -38,6 +40,9 @@
 #endif
 #ifndef PT_CLIPBOARD
 #define PT_CLIPBOARD 1
+#endif
+#ifndef PT_LOCK
+#define PT_LOCK 1
 #endif
 #ifndef PT_FONTS_ALL
 #define PT_FONTS_ALL 1

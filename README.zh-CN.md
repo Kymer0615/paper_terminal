@@ -31,6 +31,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - [浏览器（web）](#浏览器web)
 - [文件、scp、命令历史](#文件scp命令历史)
 - [电源键、关机和封面](#电源键关机和封面)
+- [锁](#锁)
 - [从源码编译](#从源码编译)
 - [已知限制和排错](#已知限制和排错)
 - [开发者工具](#开发者工具)
@@ -46,6 +47,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - **自动横竖屏**（IMU），可锁定。
 - **Sixel 图片**：yazi、chafa、img2sixel、timg 等。
 - **剪贴板**：触摸选择复制、远端 OSC 52、Paste 键、`clip` 命令。
+- **锁**：开机和锁屏时要输入 PIN 或密码，连续输错会被锁定一段时间。
 - full 版另有：**阅读器**（txt/md/epub/cbz/图片，PDF 由 SSH 主机渲染）、**文字浏览器**、`ping`/`nslookup`/`scp`/`wget`、microSD 卡**文件命令**、存在卡上的**命令历史**、自定义**关机封面**。
 
 ## 硬件
@@ -123,6 +125,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [城市 | detect | utc]           时区（交互式搜索，见下）
 date                               当前日期和时间
 statusbar [on|off]                 顶部状态栏：时间、SSH 主机、WiFi、电量
+lock [on | off | now | passcode]   用 PIN 或密码锁屏（见“锁”）
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
@@ -138,6 +141,7 @@ wget <url> [sd path]                  download to the microSD card (https withou
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
 cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG)
+cover lock [<picture> | <host>:<picture> | show | off]   锁开着时关机改用的封面
 ```
 
 命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）。
@@ -162,7 +166,7 @@ date               当前日期、时间和时区
 ## 触摸键盘
 
 - 没有硬件键盘时一直显示在屏幕下方（横屏占 220 像素，竖屏 264），终端缩到键盘上面那几行，正在输入的那一行始终看得见；SSH 会话会收到新的窗口大小。
-- 三页：字母页、数字符号页（`123`）、功能页（`Fn`：F1–F12、Ins/Del/Home/End/PgUp/PgDn、`< > ?`、^C ^D ^Z、字号 A-/A+、旋转锁 Rot、整屏刷新 Rfsh、Paste）。底行固定是 Ctrl、Alt、换页键、空格、方向键和收起键。
+- 三页：字母页、数字符号页（`123`）、功能页（`Fn`：F1–F12、Ins/Del/Home/End/PgUp/PgDn、`< > ?`、^C ^D ^Z、锁屏 Lock、字号 A-/A+、旋转锁 Rot、整屏刷新 Rfsh、Paste）。底行固定是 Ctrl、Alt、换页键、空格、方向键和收起键。
 - Shift / Ctrl / Alt：点一下只作用于下一个键；**长按**（0.5 s）或双击锁定，再点一下解锁；也可以一根手指按住它、另一根手指点别的键。激活时键反白，锁定时下面多一条白杠。
 - 普通键按住 0.45 s 后自动连发。
 - 右下角的键收起键盘，终端恢复整屏；轻点屏幕任意位置再弹出来。
@@ -283,7 +287,7 @@ date               当前日期、时间和时区
 - `scp` 通过 SSH 执行 `cat`（远端不需要 sftp），支持跳板机；`~/` 开头的远端路径展开成家目录。`scp -r` 用 tar 流传目录（远端要有 `tar`），macOS 的 `._*` 和 `.DS_Store` 不下载。两台主机之间复制经过设备内存（几 MB 以内）。
 - `wget` 下载到卡上（https 不校验证书），`curl` 是同一个命令。
 - `cp` 的一边是 `主机名:路径` 时等于 `scp`。
-- **命令历史**（像 zsh）：存在卡上的 `/.pt_history`，开机读回最近 300 条；↑/↓ 按已输入的开头搜索，Ctrl-R 增量搜索，`!!`、`!n`、`!-n`、`!前缀` 重复执行。空格开头的命令和 `wifi` 命令不记录，连续重复只记一次。没有卡（或 lite 版）时只保存在内存里，重启后清空。
+- **命令历史**（像 zsh）：存在卡上的 `/.pt_history`，开机读回最近 300 条；↑/↓ 按已输入的开头搜索，Ctrl-R 增量搜索，`!!`、`!n`、`!-n`、`!前缀` 重复执行。空格开头的命令、`wifi` 命令和带多余参数的 `lock` 命令不记录，连续重复只记一次。没有卡（或 lite 版）时只保存在内存里，重启后清空。
 
 ## 电源键、关机和封面
 
@@ -291,6 +295,27 @@ date               当前日期、时间和时区
 - **电源键 = 开关机**：PaperS3 的电源键软件读不到，运行中按下会让整机断电重启。固件在 NVS 里记一个“运行中”标记，开机时发现标记还在、而且是上电复位，就当作按了电源键：显示封面后关机。副作用：电池耗尽后第一次开机会先完成这次“关机”，需要再按一次电源键。`status` 的 “last boot” 显示上次开机的原因。
 - `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；`cover show` 预览，`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。
 - `cover auto myserver:~/cover.png`：每次 `poweroff` 时，设备会通过 SSH 从这台已保存主机的这个路径读取图片作为封面（最多约 15 秒）；读取失败就沿用上一张。那张图片怎么更新由你自己决定。`cover auto off` 关闭。按电源键关机也一样会更新（要先重新连 WiFi，所以稍慢一些）。
+- [锁](#锁)开着时，关机改为显示**锁屏封面**，并且跳过 `cover auto`，锁着的设备不会露出普通封面的内容。`cover lock <图片>` 或 `cover lock myserver:~/pic.jpg` 设置它（和封面一样存在闪存里，单独一个文件），`cover lock show` 预览，`cover lock off` 恢复默认卡片。锁关着时一切照旧。`cover` 会同时显示两者的状态。
+
+## 锁
+
+用 PIN 或密码防止别人使用终端。锁开着时，每次开机都先要求输入，而且在连 WiFi 之前；输对之前控制台和 SSH 都不能用。在锁屏界面按电源键照样直接关机（显示锁屏封面）。
+
+```
+lock                 状态：开/关、PIN 还是密码、输错次数、剩余锁定时间
+lock on              打开（还没有设置时先设置一个）
+lock off             关闭（要输入当前的 PIN/密码）
+lock passcode        修改（先输入当前的，再设新的）
+lock now             立即锁屏（Fn 页的 Lock 键一样）
+```
+
+- 两种：**PIN**（4–16 位数字）或**密码**（6–32 个字母和数字，至少一个字母）。`lock on` 和 `lock passcode` 先问类型，再输两遍新的。输入时不显示（每个字符一个 `*`），不能写在命令行上，也不会进命令历史。
+- **PIN**：锁屏是一个大数字键盘（1–9、⌫、0、OK），横竖屏都可以。**密码**：触摸键盘上方一个打码的输入框。两种都可以用电脑通过 USB 输入（`host/ptkeys.py`）；Enter 确认，Backspace 删除。
+- 触摸键盘 Fn 页的 **Lock** 键立即锁屏；锁没开时，它在控制台里启动 `lock on`。正在进行的 SSH 会话留在锁屏后面，解锁后继续。
+- **输错**：前 5 次不受限；之后每输错一次锁定 1 分钟，再错 5 分钟，再错 15 分钟，以后每次 60 分钟。锁屏上显示还剩几次机会和倒计时。错误次数和剩余时间存在闪存里，重启或断电都不会清零（倒计时只在开机时走）。输对一次就清零。`lock off` / `lock passcode` 时输错也算。
+- NVS 里只存随机盐和 PIN/密码的多轮 SHA-256，从不保存 PIN/密码本身。
+- 忘了：擦除整个 flash 重新刷机（见[安装](#安装)），WiFi、设备密钥和主机列表也会一起清掉。
+- 锁只是挡住别人用终端，闪存没有加密：拿到设备和 USB 线的人仍然可以重新刷机或读出存着的设置。
 
 ## 从源码编译
 
@@ -319,6 +344,7 @@ pio device monitor                 # USB 串口（日志、控制台镜像）
 | `PT_SIXEL` | Sixel 图片（关掉后 DA1 也不再声明 Sixel） | — | 1 | 1 |
 | `PT_COVER` | 自定义关机封面 `cover`（`poweroff` 和默认卡片总是在） | — | 1 | 0 |
 | `PT_CLIPBOARD` | 剪贴板：触摸选择、OSC 52、Paste 键、`clip` | — | 1 | 1 |
+| `PT_LOCK` | 锁屏 `lock`、Lock 键、`cover lock`（需 `PT_COVER`） | — | 1 | 1 |
 | `PT_FONTS_ALL` | 5 种字号；0 = 只有 12×24 和 16×32 | — | 1 | 0 |
 | `PT_BBQ20KBD` | BBQ20KBD I2C 键盘（源文件不在本仓库，见下） | — | 0 | 0 |
 | `PT_DEBUG` | 开发用命令 `bench`、`mirror` | — | 0 | 0 |
@@ -338,8 +364,8 @@ build_flags = ${env:full.build_flags} -DPT_WEB=0
 
 | 组合 | app 大小 |
 |---|---|
-| `full` | 5,793,597（88.4%） |
-| `lite` | 4,356,137（66.5%） |
+| `full` | 5,839,961（89.1%） |
+| `lite` | 4,396,269（67.1%） |
 | full 去掉 `PT_WEB` | 5,766,145 |
 | full 去掉 `PT_VIEW` + `PT_WEB` | 5,597,549 |
 | full 去掉 `PT_NETTOOLS` | 5,769,577 |

@@ -150,13 +150,20 @@ void Console::message(const char* text) {
   view_->flush();
 }
 
-String Console::read_line_blocking(bool echo) {
+String Console::read_line_blocking(bool echo, bool mask) {
   String s;
+  int esc = 0;  // escape sequences (arrow keys etc.) are skipped, not typed
   for (;;) {
     char buf[32];
     int n = read_(buf, sizeof(buf));
     for (int i = 0; i < n; ++i) {
       char c = buf[i];
+      if (esc == 1) {
+        esc = 0;
+        if (c == '[' || c == 'O') { esc = 2; continue; }
+      }
+      if (esc == 2) { if (c >= 0x40 && c <= 0x7E) esc = 0; continue; }
+      if (c == 0x1B) { esc = 1; continue; }
       if (c == '\r' || c == '\n') {
         vt_->print("\r\n");
         return s;
@@ -164,11 +171,16 @@ String Console::read_line_blocking(bool echo) {
       if (c == 0x7F || c == 0x08) {
         if (s.length()) {
           s.remove(s.length() - 1);
-          if (echo) vt_->print("\b \b");
+          if (echo || mask) vt_->print("\b \b");
         }
       } else if (c == 0x03) {  // Ctrl-C
         vt_->print("^C\r\n");
         return "";
+      } else if (mask) {  // secrets: printable ASCII only, one * each
+        if ((uint8_t)c >= 0x20 && (uint8_t)c < 0x7F) {
+          s += c;
+          vt_->print("*");
+        }
       } else if ((uint8_t)c >= 0x20) {
         s += c;
         if (echo) vt_->write(&c, 1);
@@ -209,6 +221,25 @@ void Console::poll() {
 void Console::feed(const char* data, size_t len) {
   for (size_t i = 0; i < len; ++i) key(data[i]);
 }
+
+#if PT_LOCK
+void Console::run_command(const String& line) {
+  if (menu_) menu_close(false);
+  if (search_) search_end(false);
+  String keep = line_;
+  size_t at = cur_;
+  if (cur_ != line_.length()) { cur_ = line_.length(); redraw_line(); }
+  vt_->print("\r\n");
+  show_prompt();
+  vt_->printf("%s\r\n", line.c_str());
+  run(line);
+  if (ssh_->is_open()) return;
+  prompt();
+  line_ = keep;
+  cur_ = at;
+  redraw_line();
+}
+#endif
 
 // Repaints the input line and puts the cursor back where it belongs.
 int Console::prompt_width() const {
@@ -320,7 +351,11 @@ void Console::key(char c) {
       hist_pos_ = -1;
       if (l.length() && expand_bang(l)) {
         // zsh-like: no history for lines starting with a space, or carrying a WiFi password
-        if (!line_space_ && !l.startsWith("wifi ")) hist_add(l);
+        bool secret = l.startsWith("wifi ");
+#if PT_LOCK
+        secret |= l.startsWith("lock ") && split(l).size() > 2;  // a passcode typed after it by mistake
+#endif
+        if (!line_space_ && !secret) hist_add(l);
         run(l);
       }
       if (!ssh_->is_open()) prompt();
@@ -404,6 +439,9 @@ void Console::run(const String& line) {
   else if (cmd == "tz") cmd_tz(a);
   else if (cmd == "date") cmd_date(a);
   else if (cmd == "statusbar") cmd_statusbar(a);
+#if PT_LOCK
+  else if (cmd == "lock") cmd_lock(a);
+#endif
 #if PT_NETTOOLS
   else if (cmd == "ping") cmd_ping(a);
   else if (cmd == "nslookup") cmd_nslookup(a);
@@ -510,6 +548,9 @@ void Console::cmd_help() {
       "  tz [city | detect | utc]      time zone: interactive search, e.g. tz london / tz 上海\r\n"
       "  date                          current date and time\r\n"
       "  statusbar [on|off]            the bar at the top: time, host, WiFi, battery\r\n"
+#if PT_LOCK
+      "  lock [on | off | now | passcode]   screen lock with a PIN or password (Fn page: Lock)\r\n"
+#endif
 #if PT_VIEW
       "  view [<file> | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host)\r\n"
 #endif
@@ -532,6 +573,9 @@ void Console::cmd_help() {
 #endif
 #if PT_COVER
       "  poweroff | cover [<picture> | show | off]   power off, showing the cover picture\r\n"
+#if PT_LOCK
+      "  cover lock [<picture> | show | off]   the cover shown instead while the lock is on\r\n"
+#endif
 #else
       "  poweroff                      power off (the power button does the same)\r\n"
 #endif
@@ -1072,6 +1116,9 @@ static const char* const kCommands[] = {
 #endif
 #if PT_CLIPBOARD
     "clip",
+#endif
+#if PT_LOCK
+    "lock",
 #endif
 #if PT_DEBUG
     "bench", "mirror",

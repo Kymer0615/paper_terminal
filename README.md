@@ -33,6 +33,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - [Browser (web)](#browser-web)
 - [Files, scp, command history](#files-scp-command-history)
 - [Power button, power off and cover](#power-button-power-off-and-cover)
+- [Lock](#lock)
 - [Building from source](#building-from-source)
 - [Known limitations and troubleshooting](#known-limitations-and-troubleshooting)
 - [Developer tools](#developer-tools)
@@ -48,6 +49,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - **Automatic portrait/landscape** (IMU), can be locked.
 - **Sixel pictures**: yazi, chafa, img2sixel, timg and others.
 - **Clipboard**: touch selection, remote OSC 52, a Paste key, the `clip` command.
+- **Lock**: a PIN or password asked for at start-up and whenever you lock the screen, with lockouts after repeated wrong attempts.
 - The full build adds: an **e-book reader** (txt/md/epub/cbz/pictures, PDF rendered by the SSH host), a **text web browser**, `ping`/`nslookup`/`scp`/`wget`, microSD **file commands**, **command history** stored on the card, and a custom **power-off cover**.
 
 ## Hardware
@@ -125,6 +127,7 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [city | detect | utc]           time zone (interactive search, see below)
 date                               current date and time
 statusbar [on|off]                 status bar at the top: time, SSH host, WiFi, battery
+lock [on | off | now | passcode]   screen lock with a PIN or password (see Lock)
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
@@ -140,6 +143,7 @@ wget <url> [sd path]                  download to the microSD card (https withou
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
 cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG)
+cover lock [<picture> | <host>:<picture> | show | off]   cover shown instead while the lock is on
 ```
 
 Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`).
@@ -167,7 +171,7 @@ date               current date, time and zone
 ## Touch keyboard
 
 - Without a hardware keyboard it is always shown at the bottom of the screen (220 pixels in landscape, 264 in portrait). The terminal shrinks to the rows above it and the line being typed always stays visible; the SSH session is told the new window size.
-- Three pages: letters, digits and symbols (`123`), and functions (`Fn`: F1–F12, Ins/Del/Home/End/PgUp/PgDn, `< > ?`, ^C ^D ^Z, font size A-/A+, rotation lock Rot, full refresh Rfsh, Paste). The bottom row is always Ctrl, Alt, the page key, space, the arrow keys and the hide key.
+- Three pages: letters, digits and symbols (`123`), and functions (`Fn`: F1–F12, Ins/Del/Home/End/PgUp/PgDn, `< > ?`, ^C ^D ^Z, Lock, font size A-/A+, rotation lock Rot, full refresh Rfsh, Paste). The bottom row is always Ctrl, Alt, the page key, space, the arrow keys and the hide key.
 - Shift / Ctrl / Alt: a tap applies to the next key only; a **long press** (0.5 s) or a double tap locks it, another tap unlocks it. You can also hold it with one finger and tap another key with a second finger. An active modifier is shown inverted; a locked one also gets a white bar underneath.
 - Ordinary keys auto-repeat after being held for 0.45 s.
 - The key at the bottom right hides the keyboard and gives the terminal the whole screen; tap anywhere to bring it back.
@@ -288,7 +292,7 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - `scp` runs `cat` over SSH (no sftp needed on the remote side) and works through jump hosts; remote paths starting with `~/` expand to the home directory. `scp -r` transfers directories as a tar stream (the remote side needs `tar`); macOS `._*` and `.DS_Store` files are not downloaded. Copies between two hosts pass through the device's memory (up to a few MB).
 - `wget` downloads to the card (https without certificate checks); `curl` is the same command.
 - `cp` with `host:path` on one side is the same as `scp`.
-- **Command history** (zsh-like): stored on the card in `/.pt_history`; the last 300 entries are loaded at boot. ↑/↓ search by the prefix already typed, Ctrl-R searches incrementally, and `!!`, `!n`, `!-n`, `!prefix` repeat a command. Commands starting with a space and `wifi` commands are not recorded; consecutive duplicates are stored once. Without a card (or in the lite build) history is kept only in memory and is lost on restart.
+- **Command history** (zsh-like): stored on the card in `/.pt_history`; the last 300 entries are loaded at boot. ↑/↓ search by the prefix already typed, Ctrl-R searches incrementally, and `!!`, `!n`, `!-n`, `!prefix` repeat a command. Commands starting with a space, `wifi` commands and `lock` lines with an extra argument are not recorded; consecutive duplicates are stored once. Without a card (or in the lite build) history is kept only in memory and is lost on restart.
 
 ## Power button, power off and cover
 
@@ -296,6 +300,27 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - **The power button switches on and off**: software cannot read the PaperS3's power button, and pressing it while running cuts power and resets the whole device. The firmware keeps a "running" mark in NVS; if the mark is still set at boot and the reset was a power-on reset, this is taken as a power button press: the cover is shown and the device switches off. Side effect: the first start after the battery ran flat first completes this "power off", so press the power button once more. `status` shows the reason for the last boot under "last boot".
 - `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; `cover show` previews it, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.
 - `cover auto myserver:~/cover.png`: at every `poweroff` the device reads the picture at that path on the saved host (over SSH, at most about 15 s) and uses it as the cover; if that fails, the previous cover stays. Keep the picture there up to date however you like. `cover auto off` stops it. The power button does the same (it takes a little longer, as WiFi has to reconnect first).
+- While the [lock](#lock) is on, power off shows the **lock cover** instead and `cover auto` is skipped, so a locked device never shows the normal cover's content. `cover lock <picture>` or `cover lock myserver:~/pic.jpg` sets it (stored like the cover, in its own file), `cover lock show` previews it, `cover lock off` goes back to the default card. With the lock off, nothing changes. `cover` shows both.
+
+## Lock
+
+A PIN or password keeps others out of the terminal. When the lock is on, the device asks for it at every start, before WiFi connects; the console and SSH are not available until it is entered. Pressing the power button on the lock screen still powers off (showing the lock cover).
+
+```
+lock                 state: on/off, PIN or password, wrong attempts, lockout time left
+lock on              turn it on (sets a passcode first if there is none)
+lock off             turn it off (asks for the passcode)
+lock passcode        change the passcode (asks for the current one first)
+lock now             lock the screen now (the Lock key on the Fn page does the same)
+```
+
+- Two kinds of passcode: a **PIN** (4–16 digits) or a **password** (6–32 letters and digits, at least one letter). `lock on` and `lock passcode` ask for the kind, then the new passcode twice. Passcodes are never shown (one `*` per character), never typed on the command line and never stored in the command history.
+- **PIN**: the lock screen is a large number pad (1–9, ⌫, 0, OK), in landscape and portrait. **Password**: a masked field above the touch keyboard. Keys from a computer over USB (`host/ptkeys.py`) work on both; Enter confirms, Backspace deletes.
+- **Lock** on the touch keyboard's Fn page locks the screen at once; when the lock is off, it starts `lock on` in the console. An SSH session stays open behind the lock screen and continues after unlocking.
+- **Wrong attempts**: 5 are free; then each wrong attempt locks the screen for 1 minute, then 5, then 15, then 60 minutes each. The lock screen shows the attempts left and a countdown. The count and the time left are kept in flash, so restarting or cutting the power does not reset them (the countdown only runs while the device is on). A correct passcode resets the count. Wrong attempts at `lock off` / `lock passcode` count too.
+- Only a random salt and an iterated SHA-256 of the passcode are stored (in NVS), never the passcode itself.
+- Forgot the passcode: erase the flash and reinstall (see [Installation](#installation)); this also clears WiFi, the device key and the host list.
+- The lock keeps people out of the terminal, but the flash is not encrypted: someone with the device and a USB cable can still reflash it or read the stored settings.
 
 ## Building from source
 
@@ -324,6 +349,7 @@ Features are compile-time flags (`src/term/features.h`), set with `-D` in `platf
 | `PT_SIXEL` | Sixel pictures (when off, DA1 no longer announces Sixel) | — | 1 | 1 |
 | `PT_COVER` | custom power-off cover `cover` (`poweroff` and the default card are always present) | — | 1 | 0 |
 | `PT_CLIPBOARD` | clipboard: touch selection, OSC 52, Paste key, `clip` | — | 1 | 1 |
+| `PT_LOCK` | screen lock `lock`, the Lock key, `cover lock` (with `PT_COVER`) | — | 1 | 1 |
 | `PT_FONTS_ALL` | 5 font sizes; 0 = only 12×24 and 16×32 | — | 1 | 0 |
 | `PT_BBQ20KBD` | BBQ20KBD I2C keyboard (source files not in this repository, see below) | — | 0 | 0 |
 | `PT_DEBUG` | developer commands `bench`, `mirror` | — | 0 | 0 |
@@ -343,8 +369,8 @@ Measured sizes (app partition 6,553,600 bytes):
 
 | Combination | App size |
 |---|---|
-| `full` | 5,793,597 (88.4%) |
-| `lite` | 4,356,137 (66.5%) |
+| `full` | 5,839,961 (89.1%) |
+| `lite` | 4,396,269 (67.1%) |
 | full without `PT_WEB` | 5,766,145 |
 | full without `PT_VIEW` + `PT_WEB` | 5,597,549 |
 | full without `PT_NETTOOLS` | 5,769,577 |
