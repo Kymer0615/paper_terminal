@@ -87,7 +87,7 @@ files on LittleFS in the `spiffs` partition.
   from efont, CJK line-breaking rules, justification. Any page can be drawn from an offset at
   once; the page table is built in the background.
 * `reader.cpp` is the full-screen viewer: gestures, menu, table of contents, bookmarks, settings,
-  CBZ / picture paging (`picture.cpp` decodes and dithers JPEG / PNG), and PDF pages rendered by
+  CBZ / picture paging (`picture.cpp` decodes and dithers JPEG / PNG, and WebP through `lib/libwebp`), and PDF pages rendered by
   the SSH host with `pdftoppm` and prefetched.
 * `web.cpp` fetches pages with HTTPClient, `rd_web.cpp` converts HTML to the reader's document
   format with numbered links, and the reader shows them.

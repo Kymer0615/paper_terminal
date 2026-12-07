@@ -145,7 +145,7 @@ scp <host1>:<path> <host2>:[path]     copy between hosts through the device's me
 wget <url> [sd path]                  download to the microSD card (https without certificate checks)
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
-cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG)
+cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG/WebP)
 cover lock [<picture> | <host>:<picture> | show | off]   cover shown instead while the lock is on
 ```
 
@@ -219,14 +219,14 @@ The device has one clipboard: touch selections and remote programs writing with 
 
 ## Reader (view)
 
-- Supports `.txt`, `.md`, `.epub`, `.cbz` and pictures (`.jpg`/`.png`; paging moves to the previous/next picture in the same directory), stored on the microSD card (FAT32) or on a saved SSH host; `.pdf` works only from an SSH host (the host renders it).
+- Supports `.txt`, `.md`, `.epub`, `.cbz` and pictures (`.jpg`/`.png`/`.webp`; paging moves to the previous/next picture in the same directory), stored on the microSD card (FAT32) or on a saved SSH host; `.pdf` works only from an SSH host (the host renders it).
   - `view`: lists recently read books first, then the books in the current directory (`/books` if you have not used `cd`, or the root if that does not exist); `view 3` opens the 3rd one; `view comics/` lists a subdirectory.
   - `view novel.txt`: looks in the current directory first, then for `/books/novel.txt` and `/novel.txt`.
   - `view myserver:~/Books/`: lists a directory on the host `myserver` (a name saved with `host add`; jump hosts work as usual); `view myserver:~/Books/a.epub` opens a book there.
 - txt can be UTF-8, UTF-16 with a BOM, or GBK/GB18030 (detected automatically). Lines like "第一章……" or "第三回……" (Chinese chapter headings) are treated as chapter titles and start a new page; hard-wrapped English text such as Project Gutenberg books is reflowed.
 - Markdown headings, bold, lists, quotes and code blocks are laid out; other markup is removed. EPUB is read in spine order, keeping paragraphs and headings; images are skipped.
 - Fonts: efont for CJK, FreeSerif (proportional) for Latin text. 12 sizes from 16 to 44 pixels; line breaking follows Chinese punctuation rules, text is justified, and Chinese paragraphs are indented by two characters.
-- CBZ: JPEG/PNG pages in natural file-name order (`p2` before `p10`), scaled to full screen, contrast-stretched and dithered to 16 grays. Remote CBZ pages are fetched one at a time with `unzip -p` on the host (without unzip the whole file is downloaded, up to 6 MB). Progressive JPEG is not supported.
+- CBZ: JPEG/PNG/WebP pages in natural file-name order (`p2` before `p10`), scaled to full screen, contrast-stretched and dithered to 16 grays. Remote CBZ pages are fetched one at a time with `unzip -p` on the host (without unzip the whole file is downloaded, up to 6 MB). Progressive JPEG is not supported. WebP: lossy and lossless, transparency is shown on white; animated WebP is not supported.
 - PDF: the host needs poppler (`pdfinfo`, `pdftoppm`; `poppler-utils` on Debian, `brew install poppler` on macOS). The host renders each page to a grayscale PNG at the screen size and sends it over; while you read a page, the next one is prefetched in the background.
 - Files are read into PSRAM in full; txt/md/epub are limited to 6 MB.
 
@@ -274,7 +274,7 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - Pages are converted to plain text and shown in the reader: paging, font size, contents and the progress bar work as for books. Headings, paragraphs, lists, quotes and preformatted text are kept; each table row becomes a paragraph; images with alt text show as `[img: description]`.
 - Link texts are followed by a number, e.g. `E-paper[12]`. To follow a link, type the number and press Enter (or press `f` first), tap the number `[12]`, or use the "Links" list in the menu.
 - Encodings: UTF-8; GBK/GB2312/GB18030 and ISO-8859-1/Windows-1252 are converted automatically.
-- Plain text is shown like txt; JPEG/PNG are shown full screen; for EPUB/PDF/CBZ/ZIP you are asked whether to save the file to the current directory on the microSD card, to open later with `view`.
+- Plain text is shown like txt; JPEG/PNG/WebP are shown full screen; for EPUB/PDF/CBZ/ZIP you are asked whether to save the file to the current directory on the microSD card, to open later with `view`.
 - Certificates are not checked (the device has no CA certificates), at most 8 redirects are followed, and at most 2 MB is read per page. While loading, press `q`, Esc or Ctrl-C, or tap the screen, to stop. The back/forward history holds up to 40 pages.
 - Not supported: JavaScript, cookies and logins, form submission (except search), images inside pages.
 
@@ -301,7 +301,7 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 
 - `poweroff` (or `shutdown`, `off`): shows the cover, then cuts the battery power. On USB power the board cannot switch off, so it goes into deep-sleep standby with the cover left on screen; press the power button to start again.
 - **The power button switches on and off**: software cannot read the PaperS3's power button, and pressing it while running cuts power and resets the whole device. The firmware keeps a "running" mark in NVS; if the mark is still set at boot and the reset was a power-on reset, this is taken as a power button press: the cover is shown and the device switches off. Side effect: the first start after the battery ran flat first completes this "power off", so press the power button once more. `status` shows the reason for the last boot under "last boot".
-- `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; `cover show` previews it, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.
+- `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG/WebP, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; `cover show` previews it, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.
 - `cover auto myserver:~/cover.png`: at every `poweroff` the device reads the picture at that path on the saved host (over SSH, at most about 15 s) and uses it as the cover; if that fails, the previous cover stays. Keep the picture there up to date however you like. `cover auto off` stops it. The power button does the same (it takes a little longer, as WiFi has to reconnect first).
 - While the [lock](#lock) is on, power off shows the **lock cover** instead and `cover auto` is skipped, so a locked device never shows the normal cover's content. `cover lock <picture>` or `cover lock myserver:~/pic.jpg` sets it (stored like the cover, in its own file), `cover lock show` previews it, `cover lock off` goes back to the default card. With the lock off, nothing changes. `cover` shows both.
 

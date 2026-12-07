@@ -68,7 +68,8 @@ String human(uint32_t n) {
 bool displayable(const String& type) {
   String t = lower(type);
   return !t.length() || t.startsWith("text/") || t.indexOf("html") >= 0 || t.indexOf("xml") >= 0 ||
-         t.indexOf("json") >= 0 || t.startsWith("image/jpeg") || t.startsWith("image/jpg") || t.startsWith("image/png");
+         t.indexOf("json") >= 0 || t.startsWith("image/jpeg") || t.startsWith("image/jpg") || t.startsWith("image/png") ||
+         t.startsWith("image/webp");
 }
 
 // GET with redirects followed by hand (the final URL is the base for relative links). The body
@@ -100,7 +101,7 @@ bool http_get(const String& url0, Fetched& f, const FetchUi& ui, fs::File* file)
     bool https = url.startsWith("https://");
     if (!(https ? http->begin(*tls, req) : http->begin(*plain, req))) { f.err = "bad address: " + url; return false; }
     http->addHeader("Accept-Encoding", "identity");
-    http->addHeader("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,image/jpeg,image/png,*/*;q=0.5");
+    http->addHeader("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,image/jpeg,image/png,image/webp,*/*;q=0.5");
     int code = http->GET();
     if (code < 0) {
       f.err = code == HTTPC_ERROR_CONNECTION_REFUSED
@@ -274,7 +275,7 @@ void Console::cmd_web(const std::vector<String>& a) {
         if (!savable(*f)) {
           rd::web_message(*page, "Not shown here",
                           std::string(f->url.c_str()) + "\nType: " + f->type.c_str() +
-                              "\nThe browser shows web pages, plain text and JPEG/PNG pictures. wget <url> saves anything to the card.");
+                              "\nThe browser shows web pages, plain text and JPEG/PNG/WebP pictures. wget <url> saves anything to the card.");
           return page.release();
         }
         String err;

@@ -143,7 +143,7 @@ scp <host1>:<path> <host2>:[path]     copy between hosts through the device's me
 wget <url> [sd path]                  download to the microSD card (https without certificate checks)
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
-cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG)
+cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG/WebP)
 cover lock [<picture> | <host>:<picture> | show | off]   锁开着时关机改用的封面
 ```
 
@@ -214,14 +214,14 @@ date               当前日期、时间和时区
 
 ## 阅读器（view）
 
-- 支持 `.txt`、`.md`、`.epub`、`.cbz`、图片（`.jpg`/`.png`，翻页就是同一目录里的上一张/下一张），文件放在 microSD 卡（FAT32）或已保存的 SSH 主机上；`.pdf` 只能在 SSH 主机上（由主机渲染）。
+- 支持 `.txt`、`.md`、`.epub`、`.cbz`、图片（`.jpg`/`.png`/`.webp`，翻页就是同一目录里的上一张/下一张），文件放在 microSD 卡（FAT32）或已保存的 SSH 主机上；`.pdf` 只能在 SSH 主机上（由主机渲染）。
   - `view`：先列出最近读过的书，再列出当前目录（没 `cd` 过就是 `/books`，没有就根目录）里的书；`view 3` 打开第 3 本；`view 漫画/` 列子目录。
   - `view 三体.txt`：先找当前目录，再找 `/books/三体.txt`、`/三体.txt`。
   - `view myserver:~/Books/`：列出主机 `myserver`（`host add` 保存的名字，跳板机照常生效）上的目录；`view myserver:~/Books/a.epub` 打开。
 - txt 可以是 UTF-8、带 BOM 的 UTF-16 或 GBK/GB18030（自动识别）。“第一章……”“第三回……”这样的行当作章节标题，另起一页；Project Gutenberg 那种硬换行的英文会重新排版。
 - Markdown 的标题、粗体、列表、引用、代码块会排出来，其余标记去掉。EPUB 按 spine 顺序读，保留段落和标题，图片跳过。
 - 字体：中文用 efont，英文用 FreeSerif（比例字体）。字号 16–44 像素共 12 档；断行遵守中文标点规则，两端对齐，中文段首空两格。
-- CBZ：JPEG/PNG 页按文件名的自然顺序（`p2` 在 `p10` 前），缩放到全屏，拉伸对比度后抖动到 16 级灰。远程 CBZ 用主机上的 `unzip -p` 一页一页取（没有 unzip 就整个下载，限 6 MB）。不支持渐进式 JPEG。
+- CBZ：JPEG/PNG/WebP 页按文件名的自然顺序（`p2` 在 `p10` 前），缩放到全屏，拉伸对比度后抖动到 16 级灰。远程 CBZ 用主机上的 `unzip -p` 一页一页取（没有 unzip 就整个下载，限 6 MB）。不支持渐进式 JPEG。WebP 支持有损和无损，透明部分显示为白色；不支持动画 WebP。
 - PDF：主机上要有 poppler（`pdfinfo`、`pdftoppm`；Debian 的 `poppler-utils`，macOS 的 `brew install poppler`）。每页由主机按屏幕尺寸渲染成灰度 PNG 再传过来，看当前页时后台预取下一页。
 - 文件整个读进 PSRAM，txt/md/epub 上限 6 MB。
 
@@ -269,7 +269,7 @@ date               当前日期、时间和时区
 - 网页转成纯文字，用阅读器显示：翻页、字号、目录、进度条都和看书一样。保留标题、段落、列表、引用、预格式文本；表格每行一段；有 alt 的图片显示成 `[img: 说明]`。
 - 链接文字后面加编号，例如 `电子纸[12]`。跟随链接：输入编号再按回车（或先按 `f`），点一下编号 `[12]`，或者菜单里的 “Links” 列表。
 - 编码：UTF-8；GBK/GB2312/GB18030、ISO-8859-1/Windows-1252 自动转换。
-- 纯文本按 txt 显示；JPEG/PNG 全屏显示；EPUB/PDF/CBZ/ZIP 会问要不要存到 microSD 卡的当前目录，之后用 `view` 打开。
+- 纯文本按 txt 显示；JPEG/PNG/WebP 全屏显示；EPUB/PDF/CBZ/ZIP 会问要不要存到 microSD 卡的当前目录，之后用 `view` 打开。
 - 不校验证书（设备上没有 CA 证书），最多跟随 8 次重定向，每页最多读 2 MB。加载时按 `q`、Esc、Ctrl-C 或点屏幕停止。前进/后退历史最多 40 页。
 - 不支持：JavaScript、Cookie 和登录、表单提交（搜索除外）、页面里的图片。
 
@@ -296,7 +296,7 @@ date               当前日期、时间和时区
 
 - `poweroff`（或 `shutdown`、`off`）：先显示封面，再切断电池电源；插着 USB 时板子关不掉，就进深度睡眠待机，封面留在屏幕上，再按电源键开机。
 - **电源键 = 开关机**：PaperS3 的电源键软件读不到，运行中按下会让整机断电重启。固件在 NVS 里记一个“运行中”标记，开机时发现标记还在、而且是上电复位，就当作按了电源键：显示封面后关机。副作用：电池耗尽后第一次开机会先完成这次“关机”，需要再按一次电源键。`status` 的 “last boot” 显示上次开机的原因。
-- `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；`cover show` 预览，`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。
+- `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG/WebP，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；`cover show` 预览，`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。
 - `cover auto myserver:~/cover.png`：每次 `poweroff` 时，设备会通过 SSH 从这台已保存主机的这个路径读取图片作为封面（最多约 15 秒）；读取失败就沿用上一张。那张图片怎么更新由你自己决定。`cover auto off` 关闭。按电源键关机也一样会更新（要先重新连 WiFi，所以稍慢一些）。
 - [锁](#锁)开着时，关机改为显示**锁屏封面**，并且跳过 `cover auto`，锁着的设备不会露出普通封面的内容。`cover lock <图片>` 或 `cover lock myserver:~/pic.jpg` 设置它（和封面一样存在闪存里，单独一个文件），`cover lock show` 预览，`cover lock off` 恢复默认卡片。锁关着时一切照旧。`cover` 会同时显示两者的状态。
 

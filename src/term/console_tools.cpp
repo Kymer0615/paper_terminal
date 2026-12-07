@@ -209,11 +209,11 @@ bool Console::draw_cover(bool lock_cover) {
 }
 
 #if PT_COVER
-// Renders a JPEG/PNG the way the panel will show it and stores it as the cover. Leaves the
+// Renders a JPEG/PNG/WebP the way the panel will show it and stores it as the cover. Leaves the
 // rendered picture on the canvas (in the cover's orientation).
 bool Console::save_cover(const uint8_t* data, size_t len, String& err, bool lock_cover) {
   int iw = 0, ih = 0;
-  if (!picture_size(data, len, iw, ih)) { err = "not a JPEG/PNG picture"; return false; }
+  if (!picture_size(data, len, iw, ih)) { err = "not a JPEG/PNG/WebP picture"; return false; }
   if (!flash_fs()) { err = "internal flash storage not available"; return false; }
   Orient o = ih > iw ? O_PORT : O_LAND;  // the picture's own shape decides
   view_->set_orientation(o);
@@ -285,7 +285,7 @@ void Console::cmd_cover(const std::vector<String>& a) {
     vt_->printf("lock cover: %s%s\r\n", has_lock ? "custom picture" : "default card",
                 lock::enabled() ? " (the lock is on: shown instead, without cover auto)" : " (shown while the lock is on)");
 #endif
-    vt_->print("cover <picture | host:picture>   set it (JPEG/PNG)\r\n"
+    vt_->print("cover <picture | host:picture>   set it (JPEG/PNG/WebP)\r\n"
                "cover auto <host:picture> | off  fetch it again at every poweroff\r\n"
                "cover show | cover off           preview / back to the default card\r\n");
 #if PT_LOCK

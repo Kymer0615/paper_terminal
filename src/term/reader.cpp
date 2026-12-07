@@ -58,7 +58,7 @@ static String base_name(const String& path) {
 bool viewer_supported(const String& name) {
   String e = lower_ext(name);
   return e == "txt" || e == "md" || e == "markdown" || e == "epub" || e == "cbz" || e == "pdf" || e == "htm" ||
-         e == "html" || e == "xhtml" || e == "jpg" || e == "jpeg" || e == "png";
+         e == "html" || e == "xhtml" || e == "jpg" || e == "jpeg" || e == "png" || e == "webp";
 }
 
 // Single-quoted for the remote shell; a leading ~/ stays expandable.
@@ -99,7 +99,7 @@ static bool is_image_name(const char* n) {
   String s(n);
   if (s.startsWith("__MACOSX/") || s.endsWith("/")) return false;
   String e = lower_ext(s);
-  return e == "jpg" || e == "jpeg" || e == "png";
+  return e == "jpg" || e == "jpeg" || e == "png" || e == "webp";
 }
 
 static bool sink_buf(void* ctx, const char* data, size_t len) { return static_cast<rd::Buf*>(ctx)->put(data, len); }
@@ -236,7 +236,7 @@ bool Viewer::load(const ViewSource& src, String& err) {
   } else if (ext == "cbz") {
     kind_ = K_CBZ;
     ok = load_cbz(err);
-  } else if (ext == "jpg" || ext == "jpeg" || ext == "png") {
+  } else if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp") {
     kind_ = K_IMG;
     ok = load_images(err);
   } else {
@@ -289,7 +289,8 @@ bool Viewer::load_images(String& err) {
       i = e + 1;
     }
   } else {
-    File d = SD.open(dir.length() ? dir : String("/"));
+    // No trailing slash: FatFs does not open "/dir/" (then only the one picture would be listed).
+    File d = SD.open(dir.length() > 1 ? dir.substring(0, dir.length() - 1) : String("/"));
     for (File f = d ? d.openNextFile() : File(); f; f = d.openNextFile()) {
       String n = f.name();
       n = n.substring(n.lastIndexOf('/') + 1);
@@ -376,7 +377,7 @@ bool Viewer::load_cbz(String& err) {
         i = e + 1;
       }
       std::sort(rpages_.begin(), rpages_.end(), [](const String& a, const String& b) { return natural_less(a.c_str(), b.c_str()); });
-      if (rpages_.empty()) { err = "no JPEG/PNG pages in the archive"; return false; }
+      if (rpages_.empty()) { err = "no JPEG/PNG/WebP pages in the archive"; return false; }
       return true;
     }
     // No unzip there: the whole archive, if it fits.
@@ -397,7 +398,7 @@ bool Viewer::load_cbz(String& err) {
     if (is_image_name(zip_.name(zip_.entry(i)))) zpages_.push_back(i);
   std::sort(zpages_.begin(), zpages_.end(),
             [this](int a, int b) { return natural_less(zip_.name(zip_.entry(a)), zip_.name(zip_.entry(b))); });
-  if (zpages_.empty()) { err = "no JPEG/PNG pages in the archive"; return false; }
+  if (zpages_.empty()) { err = "no JPEG/PNG/WebP pages in the archive"; return false; }
   return true;
 }
 

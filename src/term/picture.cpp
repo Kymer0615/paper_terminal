@@ -3,11 +3,20 @@
 #include <algorithm>
 
 #include "rd_mem.h"
+#include "src/webp/decode.h"  // lib/libwebp
 
 namespace term {
 
-// Image dimensions from the JPEG SOF / PNG IHDR header.
+static bool is_webp(const uint8_t* d, size_t n) {
+  return n > 16 && memcmp(d, "RIFF", 4) == 0 && memcmp(d + 8, "WEBP", 4) == 0;
+}
+
+// Image dimensions from the JPEG SOF / PNG IHDR / WebP header.
 static bool image_size(const uint8_t* d, size_t n, int& w, int& h, bool& png) {
+  if (is_webp(d, n)) {
+    png = false;
+    return WebPGetInfo(d, n, &w, &h) && w > 0 && h > 0;
+  }
   png = n > 24 && memcmp(d, "\x89PNG", 4) == 0;
   if (png) {
     w = d[16] << 24 | d[17] << 16 | d[18] << 8 | d[19];
@@ -70,6 +79,46 @@ static void enhance(uint8_t* px, int stride, int x0, int y0, int w, int h) {
   rd::big_free(rows);
 }
 
+// WebP (lossy, lossless, with or without alpha): libwebp scales while decoding (area average when
+// shrinking), into premultiplied RGBA, then gray on a white background.
+static bool render_webp(uint8_t* out, int stride, int x0, int y0, int dw, int dh, const uint8_t* data, size_t len,
+                        String& err) {
+  WebPDecoderConfig cfg;
+  if (!WebPInitDecoderConfig(&cfg)) { err = "WebP decoder version mismatch"; return false; }
+  if (WebPGetFeatures(data, len, &cfg.input) != VP8_STATUS_OK) { err = "cannot read this WebP"; return false; }
+  if (cfg.input.has_animation) { err = "animated WebP is not supported"; return false; }
+  const size_t size = (size_t)dw * dh * 4;
+  auto* rgba = (uint8_t*)rd::big_alloc(size);
+  if (!rgba) { err = "not enough memory for this WebP"; return false; }
+  cfg.options.use_scaling = 1;
+  cfg.options.scaled_width = dw;
+  cfg.options.scaled_height = dh;
+  cfg.output.colorspace = MODE_rgbA;  // premultiplied: transparent pixels come out as 0
+  cfg.output.is_external_memory = 1;
+  cfg.output.u.RGBA.rgba = rgba;
+  cfg.output.u.RGBA.stride = dw * 4;
+  cfg.output.u.RGBA.size = size;
+  VP8StatusCode st = WebPDecode(data, len, &cfg);
+  WebPFreeDecBuffer(&cfg.output);  // nothing to free with external memory, but harmless
+  if (st != VP8_STATUS_OK) {
+    rd::big_free(rgba);
+    err = st == VP8_STATUS_OUT_OF_MEMORY ? "not enough memory for this WebP (too large?)"
+          : st == VP8_STATUS_UNSUPPORTED_FEATURE ? "unsupported WebP feature"
+                                                 : "cannot decode this WebP";
+    return false;
+  }
+  for (int y = 0; y < dh; ++y) {
+    const uint8_t* p = rgba + (size_t)y * dw * 4;
+    uint8_t* o = out + (size_t)(y0 + y) * stride + x0;
+    for (int x = 0; x < dw; ++x, p += 4) {
+      int g = (p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8;  // premultiplied luma
+      o[x] = (uint8_t)std::min(255, g + 255 - p[3]);      // ... over white
+    }
+  }
+  rd::big_free(rgba);
+  return true;
+}
+
 bool picture_render(View* view, const uint8_t* data, size_t len, String& err) {
   auto& c = view->canvas();
   const int W = view->width(), H = view->height();
@@ -84,6 +133,11 @@ bool picture_render(View* view, const uint8_t* data, size_t len, String& err) {
   int dw = std::max(1, (int)(iw * s)), dh = std::max(1, (int)(ih * s));
   int x0 = (W - dw) / 2, y0 = (H - dh) / 2;
   bool ok = false;
+  if (is_webp(data, len)) {
+    if (!render_webp((uint8_t*)c.getBuffer(), W, x0, y0, dw, dh, data, len, err)) return false;
+    enhance((uint8_t*)c.getBuffer(), W, x0, y0, dw, dh);
+    return true;
+  }
   if (s < 0.5f) {
     // Big page: decode at twice the size and average 2x2 (the decoders sample, not filter).
     M5Canvas big;
