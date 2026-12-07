@@ -19,6 +19,9 @@ static constexpr uint32_t DOUBLE_TAP_SHOW_MS = 400;  // with a BBQ20KBD: a doubl
 using KeyDef = TouchKeyboard::Key;
 #define END_ROW {nullptr, nullptr, 0}
 
+// "@NAME" is one of the keyboard's own functions; "@" alone is the @ character.
+static bool is_func(const char* a) { return a[0] == '@' && a[1]; }
+
 static const KeyDef ABC1[] = {{"Esc", "ESC", 2}, {"q", "q", 2}, {"w", "w", 2}, {"e", "e", 2}, {"r", "r", 2},
                               {"t", "t", 2}, {"y", "y", 2}, {"u", "u", 2}, {"i", "i", 2}, {"o", "o", 2},
                               {"p", "p", 2}, {"", "BS", 4}, END_ROW};
@@ -377,7 +380,7 @@ void TouchKeyboard::poll(bool hw_keyboard) {
   for (auto& tt : touches_) {
     if (tt.id < 0 || !tt.key) continue;
     const Key* k = tt.key;
-    if (k->action[0] == '@' || mod_of(k->action) >= 0) continue;
+    if (is_func(k->action) || mod_of(k->action) >= 0) continue;
     if ((int32_t)(now - tt.next_repeat) >= 0) {
       tt.next_repeat = now + REPEAT_MS;
       send(k->action);
@@ -398,7 +401,7 @@ void TouchKeyboard::press(const Key* key) {
     return;
   }
   draw_key(key, true);
-  if (k->action[0] != '@') send(k->action);
+  if (!is_func(k->action)) send(k->action);
 }
 
 void TouchKeyboard::release(const Key* key, uint32_t held_ms) {
@@ -427,7 +430,7 @@ void TouchKeyboard::release(const Key* key, uint32_t held_ms) {
     return;
   }
   const char* a = k->action;
-  if (a[0] != '@') {
+  if (!is_func(a)) {
     draw_key(key, false);
     return;
   }
