@@ -69,20 +69,24 @@ Pick one of three ways. The firmware comes in two variants:
 | `full` (recommended) | All features, 5 font sizes | about 5.8 MB |
 | `lite` | SSH terminal + touch keyboard + Sixel + clipboard + command history (memory only), 12×24 / 16×32 fonts | about 4.4 MB |
 
-1. **Web installer**: open <https://kymer0615.github.io/paper_terminal/> in desktop Chrome or Edge, connect the PaperS3 over USB-C and click "Install". See [`docs/README.md`](docs/README.md).
-2. **Flash the image yourself**: download `paper_terminal-full.bin` (or `-lite`) from the [Releases](https://github.com/Kymer0615/paper_terminal/releases). It is a single merged image, written from address 0:
-   ```sh
-   pip install esptool
-   esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
-   ```
-   M5Burner works too, once the firmware is listed there (see [`docs/M5BURNER.md`](docs/M5BURNER.md)).
+1. **Web installer**: open <https://kymer0615.github.io/paper_terminal/> in desktop Chrome or Edge, connect the PaperS3 over USB-C and click "Install". It writes the bootloader, partition table and app separately, so an update (without "erase") keeps your settings. See [`docs/README.md`](docs/README.md).
+2. **Flash the image yourself**: from the [Releases](https://github.com/Kymer0615/paper_terminal/releases), with `pip install esptool`:
+   * first install: `paper_terminal-full.bin` (or `-lite`), a single merged image written from address 0. It also overwrites the settings area, so **do not use it for updates**:
+     ```sh
+     esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
+     ```
+   * update: `paper_terminal-full-app.bin`, the app alone, at 0x10000 (settings kept):
+     ```sh
+     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin
+     ```
+   M5Burner works too, once the firmware is listed there (see [`docs/M5BURNER.md`](docs/M5BURNER.md)). It writes the single image, so it clears the settings every time: use it for the first install, and the web installer or the app image for updates.
 3. **Build from source**: see [Building from source](#building-from-source), `pio run -e full -t upload`.
 
 **First flash** (the device still runs the factory firmware): the tool may not be able to reset the chip by itself. With USB connected to the computer, hold the power button until the LED on the back blinks red, then start flashing.
 
 **After flashing** the chip often stays in ROM download mode and the screen does not change: **long-press the power button to switch off, unplug and replug USB, then short-press the power button to start**. Later flashes usually need no button presses.
 
-When upgrading, do not erase the whole flash (`erase_flash`, or "erase" in the web installer): that clears WiFi, the device key, the host list, bookmarks and the cover.
+When upgrading, do not erase the whole flash (`erase_flash`, or "erase" in the web installer): that clears WiFi, the device key, the host list, bookmarks and the cover. The single image (`paper_terminal-*.bin` at 0x0, M5Burner) clears the settings kept in NVS (WiFi, device key, hosts, known host keys, lock, other settings) but not the cover and bookmarks.
 
 ## Quick start
 

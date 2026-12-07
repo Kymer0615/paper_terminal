@@ -1,4 +1,5 @@
-# Builds the `full` and `lite` firmware, merges each into one image for offset 0, and
+# Builds the `full` and `lite` firmware; `-t mergebin` (tools/merge_bin.py) makes for each the single
+# image for offset 0, the app alone for 0x10000 and the separate parts for the web installer, and
 #  * uploads them as workflow artifacts (every push / pull request),
 #  * attaches them to the GitHub release for tags v* (e.g. v0.1.0),
 #  * deploys the web installer (docs/) together with the images to GitHub Pages for tags v*
@@ -47,25 +48,29 @@ jobs:
       - name: Build
         run: pio run -e ${{ matrix.variant }}
 
-      # tools/merge_bin.py runs
-      #   esptool.py --chip esp32s3 merge_bin -o dist/paper_terminal-<variant>.bin
-      #     --flash_mode <m> --flash_freq <f> --flash_size <s>
-      #     0x0 bootloader.bin 0x8000 partitions.bin 0xe000 boot_app0.bin 0x10000 firmware.bin
+      # tools/merge_bin.py writes
+      #   dist/paper_terminal-<variant>.bin      esptool.py merge_bin of bootloader 0x0, partition table
+      #                                          0x8000, boot_app0 0xe000, firmware 0x10000 (offset 0)
+      #   dist/paper_terminal-<variant>-app.bin  the firmware alone (0x10000, keeps the settings)
+      #   dist/<variant>/                        the four parts + manifest-parts.json (web installer)
       # with the images, offsets and flash settings of `pio run -t upload` (it prints the command).
-      - name: Merge into one image
+      - name: Merge into one image, and the parts
         run: pio run -e ${{ matrix.variant }} -t mergebin
 
       - name: Size
         run: |
           ls -l dist/
-          sha256sum dist/*.bin | tee dist/paper_terminal-${{ matrix.variant }}.sha256
+          ls -l dist/${{ matrix.variant }}/
+          (cd dist && sha256sum paper_terminal-${{ matrix.variant }}.bin paper_terminal-${{ matrix.variant }}-app.bin) | tee dist/paper_terminal-${{ matrix.variant }}.sha256
 
       - uses: actions/upload-artifact@v4
         with:
           name: paper_terminal-${{ matrix.variant }}
           path: |
             dist/paper_terminal-${{ matrix.variant }}.bin
+            dist/paper_terminal-${{ matrix.variant }}-app.bin
             dist/paper_terminal-${{ matrix.variant }}.sha256
+            dist/${{ matrix.variant }}/
           if-no-files-found: error
 
   release:
@@ -84,6 +89,8 @@ jobs:
           files: |
             dist/paper_terminal-full.bin
             dist/paper_terminal-lite.bin
+            dist/paper_terminal-full-app.bin
+            dist/paper_terminal-lite-app.bin
             dist/paper_terminal-full.sha256
             dist/paper_terminal-lite.sha256
           generate_release_notes: true
@@ -108,7 +115,13 @@ jobs:
         run: |
           mkdir -p _site/firmware
           cp -r docs/. _site/
-          cp dist/paper_terminal-full.bin dist/paper_terminal-lite.bin _site/firmware/
+          # The web installer writes the parts separately: the NVS partition between them (WiFi,
+          # device key, hosts) is left alone, so an update without "erase" keeps the settings.
+          for v in full lite; do
+            mkdir -p _site/firmware/$v
+            cp dist/$v/*.bin _site/firmware/$v/
+            python3 -c 'import json,sys; v=sys.argv[1]; p="_site/manifest-%s.json"%v; m=json.load(open(p)); m["builds"][0]["parts"]=json.load(open("dist/%s/manifest-parts.json"%v)); json.dump(m,open(p,"w"),indent=2)' $v
+          done
           # The manifests' "version": the tag, or the commit for a manual run.
           VERSION="${GITHUB_REF_NAME#v}"
           case "$GITHUB_REF" in refs/tags/v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac

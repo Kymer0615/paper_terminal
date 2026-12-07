@@ -81,7 +81,7 @@
     <ul>
       <li><b>第一次刷机</b>（机器里还是出厂固件）：浏览器可能连不上或无法自动复位。先让芯片进下载模式：USB 连着电脑，长按电源键直到背面的灯闪红色，然后再点“安装”。</li>
       <li><b>刷完之后</b>芯片可能仍停在下载模式，屏幕没有变化：长按电源键关机，拔掉 USB 再插上，短按电源键开机。</li>
-      <li>安装时询问“清除设备”（erase）：从出厂固件或其它固件换过来时建议勾选；以后升级 PaperTerminal 不要勾选，否则 WiFi、密钥、主机列表和书签都会被清掉。</li>
+      <li>安装时询问“清除设备”（erase）：从出厂固件或其它固件换过来时建议勾选；以后升级 PaperTerminal 不要勾选，否则 WiFi、密钥、主机列表和书签都会被清掉。不勾选时本页只写入程序相关的部分，设置会保留。</li>
       <li>装好以后：<code>wifi "&lt;ssid&gt;"</code> → <code>keygen</code> → <code>pubkey</code> → <code>host add myserver user@example.com</code> → <code>ssh myserver</code>。完整说明见 <a href="https://github.com/Kymer0615/paper_terminal/blob/main/README.zh-CN.md">中文 README</a>。</li>
     </ul>
   </div>
@@ -96,12 +96,14 @@
     <ul>
       <li><b>First flash</b> (factory firmware still on the device): if the browser cannot connect or reset it, put the chip into download mode first: with USB connected, hold the power button until the LED on the back blinks red, then press Install.</li>
       <li><b>After flashing</b> the chip may stay in ROM download mode and the screen does not change: long-press the power button to switch off, unplug and replug USB, then short-press the power button.</li>
-      <li>When asked whether to <b>erase</b> the device: yes when coming from the factory or another firmware; no when updating PaperTerminal (erasing clears WiFi, the device key, saved hosts and bookmarks).</li>
+      <li>When asked whether to <b>erase</b> the device: yes when coming from the factory or another firmware; no when updating PaperTerminal (erasing clears WiFi, the device key, saved hosts and bookmarks). Without erase, this page writes only the bootloader, partition table and app, so the settings are kept.</li>
       <li>Then: <code>wifi "&lt;ssid&gt;"</code>, <code>keygen</code>, <code>pubkey</code>, <code>host add myserver user@example.com</code>, <code>ssh myserver</code>. See the <a href="https://github.com/Kymer0615/paper_terminal#readme">README</a>.</li>
     </ul>
-    <p>Prefer the command line? Download <code>paper_terminal-full.bin</code> from the
-      <a href="https://github.com/Kymer0615/paper_terminal/releases">releases</a> and run
-      <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code>.</p>
+    <p>Prefer the command line? From the
+      <a href="https://github.com/Kymer0615/paper_terminal/releases">releases</a>: first install
+      <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code> (this single image
+      clears the settings); updates <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code>
+      (settings kept).</p>
   </div>
 </main>
 </body>

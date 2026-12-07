@@ -5,6 +5,13 @@ list includes community uploads, so PaperS3 owners can install PaperTerminal wit
 or a browser with Web Serial. M5Burner flashes one image at offset 0, which is exactly what the
 release assets `paper_terminal-full.bin` / `paper_terminal-lite.bin` are.
 
+> **The single image clears the settings.** Between the partition table and boot_app0 it holds
+> 0xFF over the NVS partition (0x9000-0xdfff), where WiFi, the device key, saved hosts, known host
+> keys, the lock and the other settings live, so every M5Burner flash resets them (the cover and
+> bookmarks, on LittleFS, stay). Say so in the description: M5Burner for the first install; for
+> updates, the web installer (it writes the parts separately) or
+> `esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin`.
+
 > M5Burner's interface changes between versions and I could not check every screen. Steps marked
 > **(unverified)** describe what to look for rather than exact labels; please correct this file
 > after the first upload.
@@ -43,8 +50,8 @@ release assets `paper_terminal-full.bin` / `paper_terminal-lite.bin` are.
      table at 0x8000, boot_app0 at 0xe000 and the app at 0x10000);
    * chip ESP32-S3, flash size 16 MB, flash mode DIO, flash frequency 80 MHz;
    * baud rate 921600 or 1500000 (lower it to 460800 if flashing fails);
-   * erase before flashing: **off** for updates (it would clear WiFi, the device key, hosts and
-     bookmarks); on is fine for a first install.
+   * erase before flashing: on is fine for a first install. Off does not keep the settings
+     either: the image itself overwrites the NVS partition (see the note at the top).
 6. Submit. Depending on the version, the upload is either
    * **private**: M5Burner shows a share code / key; others enter it under "Share code" /
      "Import" to see the firmware **(unverified)**; or
@@ -66,6 +73,9 @@ the SSH host), a text web browser, ping/scp/wget and microSD file commands.
 After flashing: if the screen stays unchanged, long-press the power button to switch off, unplug
 and replug USB, then short-press to start. Then type: wifi "<ssid>", keygen, pubkey,
 host add myserver user@example.com, ssh myserver.
+
+Flashing this image resets the settings (WiFi, device key, hosts). To update and keep them, use
+the web installer at https://kymer0615.github.io/paper_terminal/ instead.
 
 Manual, source and licences: https://github.com/Kymer0615/paper_terminal
 ```

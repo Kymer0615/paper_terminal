@@ -67,20 +67,24 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 | `full`（推荐） | 全部功能，5 种字号 | 约 5.8 MB |
 | `lite` | SSH 终端 + 触摸键盘 + Sixel + 剪贴板 + 命令历史（仅内存），12×24 / 16×32 两种字号 | 约 4.4 MB |
 
-1. **网页刷机**：用桌面版 Chrome 或 Edge 打开 <https://kymer0615.github.io/paper_terminal/>，USB-C 连接 PaperS3，点“安装”。说明见 [`docs/README.md`](docs/README.md)（英文）。
-2. **下载镜像自己刷**：从 [Releases](https://github.com/Kymer0615/paper_terminal/releases) 下载 `paper_terminal-full.bin`（或 `-lite`），这是合并好的单个镜像，从地址 0 开始写：
-   ```sh
-   pip install esptool
-   esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
-   ```
-   也可以用 M5Burner（如果已经上架，见 [`docs/M5BURNER.md`](docs/M5BURNER.md)，英文）。
+1. **网页刷机**：用桌面版 Chrome 或 Edge 打开 <https://kymer0615.github.io/paper_terminal/>，USB-C 连接 PaperS3，点“安装”。它把 bootloader、分区表和程序分开写入，所以升级时（不勾选 erase）设置会保留。说明见 [`docs/README.md`](docs/README.md)（英文）。
+2. **下载镜像自己刷**：从 [Releases](https://github.com/Kymer0615/paper_terminal/releases) 下载，先 `pip install esptool`：
+   * 首次安装：`paper_terminal-full.bin`（或 `-lite`），合并好的单个镜像，从地址 0 开始写。它会覆盖保存设置的区域，**升级时不要用它**：
+     ```sh
+     esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
+     ```
+   * 升级：`paper_terminal-full-app.bin`，只有程序本身，写到 0x10000（设置保留）：
+     ```sh
+     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin
+     ```
+   也可以用 M5Burner（如果已经上架，见 [`docs/M5BURNER.md`](docs/M5BURNER.md)，英文）。它写的是单个镜像，每次都会清掉设置：首次安装可以用它，升级请用网页刷机或上面的程序镜像。
 3. **从源码编译**：见[从源码编译](#从源码编译)，`pio run -e full -t upload`。
 
 **第一次刷机**（机器里还是出厂固件）时工具可能没法自动复位：USB 连着电脑，长按电源键直到背面的灯闪红色，再开始刷。
 
 **刷完以后**芯片常常还停在 ROM 下载模式，屏幕没有变化：**长按电源键关机，拔掉 USB 再插上，短按电源键开机**。之后再刷一般不用按键。
 
-升级时不要擦除整个 flash（`erase_flash` 或网页安装器里的“erase”），否则 WiFi、密钥、主机列表、书签和封面都会被清掉。
+升级时不要擦除整个 flash（`erase_flash` 或网页安装器里的“erase”），否则 WiFi、密钥、主机列表、书签和封面都会被清掉。单个镜像（从 0x0 写的 `paper_terminal-*.bin`、M5Burner）会清掉存在 NVS 里的设置（WiFi、设备密钥、主机、已知主机密钥、锁和其他设置），封面和书签不受影响。
 
 ## 快速上手
 
