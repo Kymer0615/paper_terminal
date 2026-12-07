@@ -26,6 +26,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - [Quick start](#quick-start)
 - [Command reference](#command-reference)
   - [Enterprise WiFi (eduroam)](#enterprise-wifi-eduroam)
+  - [Cloudflare Tunnel](#cloudflare-tunnel)
 - [Touch keyboard](#touch-keyboard)
 - [Screen rotation and font size](#screen-rotation-and-font-size)
 - [Pictures (Sixel) and yazi](#pictures-sixel-and-yazi)
@@ -43,7 +44,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 
 ## Features
 
-- **SSH**: the device's own ed25519 key; saved hosts, optionally reached through a jump host (ProxyJump); the host key is confirmed on first connect, and a changed key is refused afterwards. SSH I/O runs in its own task, so the UI stays responsive on a slow network or through a jump host.
+- **SSH**: the device's own ed25519 key; saved hosts, optionally reached through a jump host (ProxyJump) or a Cloudflare Tunnel (no cloudflared needed); the host key is confirmed on first connect, and a changed key is refused afterwards. SSH I/O runs in its own task, so the UI stays responsive on a slow network or through a jump host.
 - **Terminal**: xterm-256color via libvterm: alternate screen, mouse reporting, bracketed paste, reflow on resize, 256 lines of local scrollback.
 - **E-ink**: every change goes out at once as a 1-bit fast update (about 30 ms per keystroke); after about 1.2 s of quiet, areas with gray or with many accumulated fast updates are redrawn once in 16 grays.
 - **Fonts**: 12×24 pixel cells (80×22 in landscape), switchable to 8×16, 10×20, 14×28 or 16×32; box drawing, blocks, Powerline and Braille are drawn by code so neighbouring cells join seamlessly; CJK uses M5GFX's efont.
@@ -123,8 +124,9 @@ scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
 pubkey                             show the public key (screen + QR code + USB serial)
 hosts                              saved hosts
-host add <name> <user@host[:port]> [via <name>]      host rm <name>
-ssh <name> | ssh <user@host[:port]> [via <name>]     (~. disconnects)
+host add <name> <user@host[:port]> [via <name> | via cloudflare]   host rm <name>
+host token <name> [clear]          Cloudflare Access service token for a via cloudflare host
+ssh <name> | ssh <user@host[:port]> [via <name> | via cloudflare]   (~. disconnects)
 known                              trusted host keys
 forget <host:port>                 forget a host key (after the server's key really changed)
 font [8|10|12|14|16|+|-]           terminal font size (cell width in px; lite: 12|16)
@@ -156,6 +158,21 @@ cover lock [<picture> | <host>:<picture> | show | off]   cover shown instead whi
 ```
 
 Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`).
+
+### Cloudflare Tunnel
+
+A server published through a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (reached on a computer with `ProxyCommand cloudflared access ssh --hostname %h`) can be reached from the device directly, without cloudflared: the device opens a WebSocket to `https://<hostname>` and runs SSH inside it, the same protocol cloudflared uses.
+
+```sh
+pt> host add home user@ssh.example.com via cloudflare
+pt> ssh home
+```
+
+- The port is not used (the tunnel's ingress rule decides where SSH goes); it only keys the saved host key.
+- The https certificate is not checked (no CA store on the device). SSH's own host key check (trust on first use) still detects a man in the middle.
+- If the hostname is protected by **Cloudflare Access**, the device cannot do the browser login: create a service token in Cloudflare Zero Trust, allow it in the application's policy (action *Service Auth*), and store it with `host token home` (asks for the client ID and the secret, not shown). `host token home clear` removes it. Without Access no token is needed.
+- `scp`, `view host:path` and `cover auto` work the same way. A jump host cannot be combined with a tunnel yet.
+- Without Access, anyone who knows the hostname can reach your sshd: allow only key logins (`PasswordAuthentication no`). sshd sees every client as coming from cloudflared on localhost, so IP-based tools such as fail2ban do not help there.
 
 ### Enterprise WiFi (eduroam)
 

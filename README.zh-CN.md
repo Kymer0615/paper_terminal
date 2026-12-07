@@ -24,6 +24,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - [快速上手](#快速上手)
 - [命令参考](#命令参考)
   - [企业 WiFi（eduroam）](#企业-wifieduroam)
+  - [Cloudflare Tunnel](#cloudflare-tunnel)
 - [触摸键盘](#触摸键盘)
 - [屏幕旋转和字号](#屏幕旋转和字号)
 - [图片（Sixel）和 yazi](#图片sixel和-yazi)
@@ -41,7 +42,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 
 ## 功能
 
-- **SSH**：设备自己的 ed25519 密钥；保存主机，可以经跳板机（ProxyJump）连接；首次连接确认主机密钥，之后密钥变了就拒绝连接。SSH 收发在单独的任务里，网络慢、经跳板机时界面也不卡。
+- **SSH**：设备自己的 ed25519 密钥；保存主机，可以经跳板机（ProxyJump）或 Cloudflare Tunnel（不需要 cloudflared）连接；首次连接确认主机密钥，之后密钥变了就拒绝连接。SSH 收发在单独的任务里，网络慢、经跳板机时界面也不卡。
 - **终端**：libvterm 实现的 xterm-256color：备用屏幕、鼠标上报、括号粘贴、改变大小时重排、256 行本地回滚。
 - **墨水屏**：每次变化立刻用 1-bit 快速刷新（打字约 30 ms 出字），静止约 1.2 s 后有灰色或快速刷新累积多的区域用 16 级灰重刷一次。
 - **字体**：每格 12×24 像素（横屏 80×22），可换 8×16、10×20、14×28、16×32；框线、方块、Powerline、盲文由程序绘制，相邻格子严丝合缝；中文用 M5GFX 的 efont。
@@ -121,8 +122,9 @@ scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
 pubkey                             show the public key (screen + QR code + USB serial)
 hosts                              saved hosts
-host add <name> <user@host[:port]> [via <name>]      host rm <name>
-ssh <name> | ssh <user@host[:port]> [via <name>]     (~. disconnects)
+host add <name> <user@host[:port]> [via <name> | via cloudflare]   host rm <name>
+host token <name> [clear]          Cloudflare Access service token for a via cloudflare host
+ssh <name> | ssh <user@host[:port]> [via <name> | via cloudflare]   (~. disconnects)
 known                              trusted host keys
 forget <host:port>                 forget a host key (after the server's key really changed)
 font [8|10|12|14|16|+|-]           terminal font size (cell width in px; lite: 12|16)
@@ -154,6 +156,21 @@ cover lock [<picture> | <host>:<picture> | show | off]   锁开着时关机改�
 ```
 
 命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）。
+
+### Cloudflare Tunnel
+
+通过 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) 发布的服务器（电脑上用 `ProxyCommand cloudflared access ssh --hostname %h` 连接的那种），设备可以直接连，不需要 cloudflared：设备向 `https://<hostname>` 建立 WebSocket，在里面跑 SSH，和 cloudflared 用的是同一个协议。
+
+```sh
+pt> host add home user@ssh.example.com via cloudflare
+pt> ssh home
+```
+
+- 端口不起作用（SSH 最终连到哪里由隧道的 ingress 规则决定），只用来记录保存的主机密钥。
+- 不校验 https 证书（设备上没有 CA 证书库）。SSH 自己的主机密钥校验（首次确认）照样能发现中间人。
+- 如果这个域名开了 **Cloudflare Access**，设备做不了浏览器登录：在 Cloudflare Zero Trust 里建一个 service token，在应用的策略里允许它（动作选 *Service Auth*），再用 `host token home` 保存（会问 client ID 和 secret，secret 不显示）。`host token home clear` 删除。没开 Access 就不需要 token。
+- `scp`、`view 主机:路径` 和 `cover auto` 用法一样。暂时不支持跳板机和隧道组合使用。
+- 不开 Access 时，任何知道域名的人都能连到你的 sshd：只允许密钥登录（`PasswordAuthentication no`）。sshd 看到的所有连接都来自本机的 cloudflared，所以 fail2ban 这类按 IP 封禁的工具在这里没用。
 
 ### 企业 WiFi（eduroam）
 

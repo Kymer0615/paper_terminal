@@ -4,6 +4,7 @@
 #include <Arduino.h>
 
 #include "ssh.h"
+#include "store.h"
 #include "vt.h"
 
 namespace term {
@@ -12,6 +13,8 @@ String shq(const String& s);         // single-quoted for a remote shell; a lead
 String basename_of(const String& p);
 String sd_path(const String& p);     // user path -> absolute path on the microSD card (from the cwd)
 String human(uint64_t n);            // "12.3 KB"
+// A saved host as a connection target (Cloudflare Tunnel and its service token included).
+SshTarget target_of(const store::Host& h);
 // "name:path" with a saved host name -> target (+ jump host). False if `spec` is not remote.
 bool remote_of(const String& spec, SshTarget& t, SshTarget& j, bool& has_jump, String& path, String& err);
 

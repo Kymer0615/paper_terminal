@@ -22,6 +22,7 @@
 #if PT_VIEW
 #include "reader.h"
 #endif
+#include "console_tools.h"
 #include "sdcard.h"
 #include "pomodoro.h"
 #include "store.h"
@@ -106,14 +107,6 @@ static bool parse_target(const String& s, SshTarget& t) {
     t.port = 22;
   }
   return t.host.length() > 0;
-}
-
-static SshTarget target_of(const store::Host& h) {
-  SshTarget t;
-  t.user = h.user;
-  t.host = h.host;
-  t.port = h.port;
-  return t;
 }
 
 void Console::begin(Vt* vt, View* view, SshClient* ssh, ReadFn read) {
@@ -549,8 +542,9 @@ void Console::cmd_help() {
       "  keygen [-f]                   create the device ed25519 key (-f replaces it)\r\n"
       "  pubkey                        show the public key (+ QR, + USB serial)\r\n"
       "  hosts                         saved hosts\r\n"
-      "  host add <name> <user@host[:port]> [via <name>]      host rm <name>\r\n"
-      "  ssh <name> | ssh <user@host[:port]> [via <name>]     (~. disconnects)\r\n"
+      "  host add <name> <user@host[:port]> [via <name> | via cloudflare]   host rm <name>\r\n"
+      "  host token <name> [clear]     Cloudflare Access service token for a via cloudflare host\r\n"
+      "  ssh <name> | ssh <user@host[:port]> [via <name> | via cloudflare]   (~. disconnects)\r\n"
       "  known                         trusted host keys        forget <host:port>\r\n"
 #if PT_BBQ20KBD
       "  kbd | keymap [reset]           BBQ20KBD state / key map\r\n"
@@ -815,10 +809,14 @@ void Console::cmd_pubkey() {
 
 void Console::cmd_hosts() {
   auto hs = store::hosts();
-  if (hs.empty()) vt_->print("no saved hosts (host add <name> <user@host[:port]> [via <name>])\r\n");
-  for (auto& h : hs)
-    vt_->printf("  %-10s %s@%s:%u%s%s\r\n", h.name.c_str(), h.user.c_str(), h.host.c_str(), h.port,
-                h.jump.length() ? "  via " : "", h.jump.c_str());
+  if (hs.empty()) vt_->print("no saved hosts (host add <name> <user@host[:port]> [via <name> | via cloudflare])\r\n");
+  for (auto& h : hs) {
+    String id, secret;
+    String via = h.cf ? String("  via cloudflare") + (store::cf_token(h.name, id, secret) ? " (service token)" : "")
+                 : h.jump.length() ? "  via " + h.jump
+                                   : String();
+    vt_->printf("  %-10s %s@%s:%u%s\r\n", h.name.c_str(), h.user.c_str(), h.host.c_str(), h.port, via.c_str());
+  }
 }
 
 void Console::cmd_host(const std::vector<String>& a) {
@@ -826,9 +824,43 @@ void Console::cmd_host(const std::vector<String>& a) {
     vt_->print(store::remove_host(a[2]) ? "removed\r\n" : "no such host\r\n");
     return;
   }
+  if (a.size() >= 3 && a[1] == "token") {
+    store::Host h;
+    if (!store::find_host(a[2], h) || !h.cf) {
+      vt_->printf("%s is not a saved host reached via cloudflare\r\n", a[2].c_str());
+      return;
+    }
+    if (a.size() == 4 && a[3] == "clear") {
+      store::set_cf_token(h.name, "", "");
+      vt_->print("service token removed\r\n");
+      return;
+    }
+    if (a.size() != 3) {
+      vt_->print("usage: host token <name> [clear]\r\n");
+      return;
+    }
+    vt_->print("Cloudflare Access service token, client ID: ");
+    pump();
+    String id = read_line_blocking(true);
+    id.trim();
+    if (!id.length()) { vt_->print("cancelled\r\n"); return; }
+    vt_->print("client secret (not shown): ");
+    pump();
+    String secret = read_line_blocking(false);
+    secret.trim();
+    if (!secret.length() || id.indexOf(' ') >= 0 || secret.indexOf(' ') >= 0) { vt_->print("cancelled\r\n"); return; }
+    store::set_cf_token(h.name, id, secret);
+    vt_->print("saved\r\n");
+    return;
+  }
   SshTarget t;
   if (a.size() < 4 || a[1] != "add" || !parse_target(a[3], t) || (a.size() > 4 && (a.size() != 6 || a[4] != "via"))) {
-    vt_->print("usage: host add <name> <user@host[:port]> [via <name>]   |   host rm <name>\r\n");
+    vt_->print("usage: host add <name> <user@host[:port]> [via <name> | via cloudflare]   |   host rm <name>\r\n"
+               "       host token <name> [clear]   (Cloudflare Access service token)\r\n");
+    return;
+  }
+  if (a[2] == "cloudflare") {
+    vt_->print("\"cloudflare\" is reserved for via cloudflare: pick another name\r\n");
     return;
   }
   store::Host h;
@@ -836,21 +868,29 @@ void Console::cmd_host(const std::vector<String>& a) {
   h.user = t.user;
   h.host = t.host;
   h.port = t.port;
-  if (a.size() == 6) {
+  if (a.size() == 6 && a[5] == "cloudflare") {
+    h.cf = true;
+  } else if (a.size() == 6) {
     store::Host j;
     if (!store::find_host(a[5], j)) {
       vt_->printf("unknown jump host %s\r\n", a[5].c_str());
       return;
     }
+    if (j.cf) {
+      vt_->print("a jump host reached via cloudflare is not supported yet\r\n");
+      return;
+    }
     h.jump = a[5];
   }
+  String id, secret;
+  if (!h.cf && store::cf_token(h.name, id, secret)) store::set_cf_token(h.name, "", "");
   store::put_host(h);
   vt_->print("saved\r\n");
 }
 
 void Console::cmd_ssh(const std::vector<String>& a) {
   if (a.size() < 2) {
-    vt_->print("usage: ssh <name> | ssh <user@host[:port]> [via <name>]\r\n");
+    vt_->print("usage: ssh <name> | ssh <user@host[:port]> [via <name> | via cloudflare]\r\n");
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
@@ -875,7 +915,9 @@ void Console::cmd_ssh(const std::vector<String>& a) {
     vt_->printf("unknown host %s (hosts lists saved ones)\r\n", a[1].c_str());
     return;
   }
-  if (a.size() == 4 && a[2] == "via") {
+  if (a.size() == 4 && a[2] == "via" && a[3] == "cloudflare") {
+    t.cf = true;
+  } else if (a.size() == 4 && a[2] == "via") {
     store::Host jh;
     if (!store::find_host(a[3], jh)) {
       vt_->printf("unknown jump host %s\r\n", a[3].c_str());

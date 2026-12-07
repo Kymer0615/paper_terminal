@@ -15,6 +15,7 @@ struct Host {
   String host;
   uint16_t port = 22;
   String jump;  // name of another saved host to go through (ProxyJump), or empty
+  bool cf = false;  // reached through a Cloudflare Tunnel (WebSocket over https to `host`)
 };
 
 void begin();
@@ -110,7 +111,10 @@ void clear_lock_data();  // removes every lock key
 std::vector<Host> hosts();
 bool find_host(const String& name, Host& out);
 void put_host(const Host& h);  // adds or replaces by name
-bool remove_host(const String& name);
+bool remove_host(const String& name);  // also drops its Cloudflare Access service token
+// Cloudflare Access service token for a host reached through a Cloudflare Tunnel ("" = none).
+bool cf_token(const String& name, String& id, String& secret);
+void set_cf_token(const String& name, const String& id, const String& secret);  // empty id: remove
 
 // Known host keys, keyed "host:port" -> "ssh-ed25519 SHA256:..."
 String known(const String& hostport);

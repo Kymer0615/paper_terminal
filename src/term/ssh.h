@@ -1,11 +1,13 @@
-// SSH client: device key management, host key checking (trust on first use), optional jump host,
-// interactive shell channel.
+// SSH client: device key management, host key checking (trust on first use), optional jump host
+// or Cloudflare Tunnel, interactive shell channel.
 #pragma once
 
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/stream_buffer.h>
 #include <libssh/libssh.h>
+
+class WiFiClientSecure;
 
 namespace term {
 
@@ -18,6 +20,10 @@ struct SshUi {
 struct SshTarget {
   String user, host;
   uint16_t port = 22;
+  // Through a Cloudflare Tunnel: SSH inside a WebSocket to https://host (what `cloudflared access
+  // ssh` does), with an optional Cloudflare Access service token.
+  bool cf = false;
+  String cf_id, cf_secret;
   String hostport() const { return host + ":" + String(port); }
 };
 
@@ -78,7 +84,10 @@ class SshClient {
 
  private:
   bool start_session(ssh_session s, const SshTarget& t, SshUi& ui);
+  bool open_transport(const SshTarget& target, const SshTarget* jump, SshUi& ui, int& fd);
   bool open_jump(const SshTarget& jump, const SshTarget& target, SshUi& ui, int& fd);
+  bool open_cf(const SshTarget& target, SshUi& ui, int& fd);
+  bool loopback(SshUi& ui, int& fd);
   void stop_bridge();
   void start_io();
   void stop_io();
@@ -97,6 +106,9 @@ class SshClient {
   TaskHandle_t bridge_task_ = nullptr;
   volatile bool bridge_stop_ = false;
   static void bridge_main(void* arg);
+  // Cloudflare Tunnel: the TLS connection carrying the WebSocket, bridged the same way.
+  WiFiClientSecure* cf_tls_ = nullptr;
+  static void cf_bridge_main(void* arg);
   // I/O task
   StreamBufferHandle_t rx_ = nullptr, tx_ = nullptr;
   TaskHandle_t io_task_ = nullptr;

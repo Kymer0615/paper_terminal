@@ -199,7 +199,7 @@ void clear_lock_data() {
 }
 #endif  // PT_LOCK
 
-// hosts: "name user host port [jump]"
+// hosts: "name user host port [jump | @cf]"
 std::vector<Host> hosts() {
   std::vector<Host> out;
   for (auto& l : lines("hosts")) {
@@ -210,7 +210,10 @@ std::vector<Host> hosts() {
     h.user = f[1];
     h.host = f[2];
     h.port = (uint16_t)f[3].toInt();
-    if (f.size() > 4) h.jump = f[4];
+    if (f.size() > 4) {
+      if (f[4] == "@cf") h.cf = true;
+      else h.jump = f[4];
+    }
     out.push_back(h);
   }
   return out;
@@ -227,7 +230,8 @@ static void save_hosts(const std::vector<Host>& hs) {
   std::vector<String> ls;
   for (auto& h : hs) {
     String l = h.name + " " + h.user + " " + h.host + " " + String(h.port);
-    if (h.jump.length()) l += " " + h.jump;
+    if (h.cf) l += " @cf";
+    else if (h.jump.length()) l += " " + h.jump;
     ls.push_back(l);
   }
   set_lines("hosts", ls);
@@ -251,7 +255,31 @@ bool remove_host(const String& name) {
   }
   if (hs.size() == n) return false;
   save_hosts(hs);
+  set_cf_token(name, "", "");
   return true;
+}
+
+// cftok: "name client-id client-secret"
+bool cf_token(const String& name, String& id, String& secret) {
+  for (auto& l : lines("cftok")) {
+    auto f = fields(l);
+    if (f.size() == 3 && f[0] == name) {
+      id = f[1];
+      secret = f[2];
+      return true;
+    }
+  }
+  id = secret = "";
+  return false;
+}
+
+void set_cf_token(const String& name, const String& id, const String& secret) {
+  std::vector<String> keep;
+  for (auto& l : lines("cftok"))
+    if (fields(l)[0] != name) keep.push_back(l);
+  if (id.length()) keep.push_back(name + " " + id + " " + secret);
+  if (keep.empty() && !prefs.isKey("cftok")) return;
+  set_lines("cftok", keep);
 }
 
 // known: "host:port fingerprint..."

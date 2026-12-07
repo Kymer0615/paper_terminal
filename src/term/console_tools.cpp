@@ -71,18 +71,28 @@ bool Console::sd_ready() {
   return false;
 }
 
+SshTarget target_of(const store::Host& h) {
+  SshTarget t;
+  t.user = h.user;
+  t.host = h.host;
+  t.port = h.port;
+  t.cf = h.cf;
+  if (h.cf) store::cf_token(h.name, t.cf_id, t.cf_secret);
+  return t;
+}
+
 // "name:path" with a saved host name -> target (+ jump host). False if `spec` is not remote.
 bool remote_of(const String& spec, SshTarget& t, SshTarget& j, bool& has_jump, String& path, String& err) {
   int colon = spec.indexOf(':');
   if (colon <= 0) return false;
   store::Host h;
   if (!store::find_host(spec.substring(0, colon), h)) return false;
-  t.user = h.user; t.host = h.host; t.port = h.port;
+  t = target_of(h);
   has_jump = false;
   if (h.jump.length()) {
     store::Host jh;
     if (!store::find_host(h.jump, jh)) { err = "jump host " + h.jump + " is not saved"; return true; }
-    j.user = jh.user; j.host = jh.host; j.port = jh.port;
+    j = target_of(jh);
     has_jump = true;
   }
   path = spec.substring(colon + 1);

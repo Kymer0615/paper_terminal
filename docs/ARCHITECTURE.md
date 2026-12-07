@@ -20,7 +20,10 @@ A short map of the firmware (`src/`). The code comments explain the details and,
   exchange runs on this task during `ssh` / `scp` connects, hence the deep stack.
 * **sshio** (`ssh.cpp`): once a shell is open it owns the libssh session. The UI only talks to it
   through two FreeRTOS stream buffers, so a slow network or a jump host never blocks typing or
-  drawing. **sshjump** bridges the jump host's channel to a local socket when `via` is used.
+  drawing. **sshjump** bridges the jump host's channel to a local socket when `via` is used;
+  **sshcf** does the same for a Cloudflare Tunnel (`via cloudflare`): a TLS connection to
+  `https://<host>` upgraded to a WebSocket, whose binary messages carry the SSH stream (the
+  protocol of `cloudflared access ssh`, with an optional Access service token in the request).
 * **epd** (`src/epd/paper_epd.cpp`): drives the waveform frames, at a higher priority than the
   SSH task so frames are not interrupted.
 

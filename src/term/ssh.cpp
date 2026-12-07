@@ -1,8 +1,14 @@
 #include "ssh.h"
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 #include <lwip/sockets.h>
+#include <mbedtls/base64.h>
+
+#include <algorithm>
+#include <new>
 
 #include "store.h"
 #include "usblog.h"
@@ -144,19 +150,9 @@ static ssh_session new_session(const SshTarget& t) {
   return s;
 }
 
-// Jump host: outer session + direct-tcpip channel to the target, bridged to a loopback TCP
-// connection whose other end becomes the inner session's socket (libssh only speaks over fds).
-bool SshClient::open_jump(const SshTarget& jump, const SshTarget& target, SshUi& ui, int& fd) {
-  ui.message(("via " + jump.user + "@" + jump.hostport() + " ...\r\n").c_str());
-  jump_session_ = new_session(jump);
-  if (!jump_session_ || !start_session(jump_session_, jump, ui)) return false;
-  jump_channel_ = ssh_channel_new(jump_session_);
-  if (!jump_channel_ ||
-      ssh_channel_open_forward(jump_channel_, target.host.c_str(), target.port, "127.0.0.1", 22) != SSH_OK) {
-    ui.message(("jump host could not reach " + target.hostport() + ": " + err(jump_session_) + "\r\n").c_str());
-    return false;
-  }
-
+// A loopback TCP connection: bridge_fd_ is the bridge's end, `fd` the inner session's socket
+// (libssh only speaks over fds).
+bool SshClient::loopback(SshUi& ui, int& fd) {
   int lst = socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in a = {};
   a.sin_family = AF_INET;
@@ -185,6 +181,25 @@ bool SshClient::open_jump(const SshTarget& jump, const SshTarget& target, SshUi&
   int one = 1;
   setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
   setsockopt(bridge_fd_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  fd = cli;
+  return true;
+}
+
+// Jump host: outer session + direct-tcpip channel to the target, bridged to a loopback TCP
+// connection whose other end becomes the inner session's socket (libssh only speaks over fds).
+bool SshClient::open_jump(const SshTarget& jump, const SshTarget& target, SshUi& ui, int& fd) {
+  ui.message(("via " + jump.user + "@" + jump.hostport() + " ...\r\n").c_str());
+  jump_session_ = new_session(jump);
+  if (!jump_session_ || !start_session(jump_session_, jump, ui)) return false;
+  jump_channel_ = ssh_channel_new(jump_session_);
+  if (!jump_channel_ ||
+      ssh_channel_open_forward(jump_channel_, target.host.c_str(), target.port, "127.0.0.1", 22) != SSH_OK) {
+    ui.message(("jump host could not reach " + target.hostport() + ": " + err(jump_session_) + "\r\n").c_str());
+    return false;
+  }
+
+  int cli = -1;
+  if (!loopback(ui, cli)) return false;
   bridge_stop_ = false;
   if (xTaskCreatePinnedToCore(&SshClient::bridge_main, "sshjump", 12 * 1024, this, 3, &bridge_task_, 1) != pdPASS) {
     bridge_task_ = nullptr;  // without the bridge the inner session would only wait for its timeout
@@ -239,8 +254,234 @@ void SshClient::stop_bridge() {
     for (int i = 0; i < 200 && bridge_task_; ++i) vTaskDelay(pdMS_TO_TICKS(5));
   }
   if (bridge_fd_ >= 0) { ::close(bridge_fd_); bridge_fd_ = -1; }
+  if (cf_tls_) { cf_tls_->stop(); delete cf_tls_; cf_tls_ = nullptr; }
   if (jump_channel_) { ssh_channel_free(jump_channel_); jump_channel_ = nullptr; }
   if (jump_session_) { ssh_disconnect(jump_session_); ssh_free(jump_session_); jump_session_ = nullptr; }
+}
+
+bool SshClient::open_transport(const SshTarget& target, const SshTarget* jump, SshUi& ui, int& fd) {
+  fd = -1;
+  if (jump && (jump->cf || target.cf)) {
+    ui.message("a jump host cannot be combined with a Cloudflare Tunnel yet\r\n");
+    return false;
+  }
+  if (jump) return open_jump(*jump, target, ui, fd);
+  if (target.cf) return open_cf(target, ui, fd);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Cloudflare Tunnel: an HTTP/1.1 WebSocket upgrade on https://host, then the SSH byte stream in
+// binary messages, both ways (the protocol of `cloudflared access ssh`). The https certificate is
+// not checked (there is no CA store on the device); SSH's own host key check covers the path.
+
+// One client frame (masked, as RFC 6455 requires of clients), payload at most 2048 bytes.
+static bool ws_send(WiFiClientSecure* tls, uint8_t op, const uint8_t* data, size_t len) {
+  static uint8_t buf[8 + 2048];
+  if (len > 2048) return false;
+  size_t h = 0;
+  buf[h++] = 0x80 | op;  // FIN
+  if (len < 126) {
+    buf[h++] = 0x80 | len;
+  } else {
+    buf[h++] = 0x80 | 126;
+    buf[h++] = len >> 8;
+    buf[h++] = len & 0xff;
+  }
+  uint32_t mk = esp_random();
+  const uint8_t* m = (const uint8_t*)&mk;
+  memcpy(buf + h, m, 4);
+  h += 4;
+  for (size_t i = 0; i < len; ++i) buf[h + i] = data[i] ^ m[i & 3];
+  for (size_t off = 0, total = h + len; off < total;) {
+    int k = tls->write(buf + off, total - off);
+    if (k <= 0) return false;
+    off += k;
+  }
+  return true;
+}
+
+// Server frames, parsed as they stream in: data payloads go straight to the loopback socket.
+struct WsReader {
+  uint8_t hdr[14];
+  size_t hlen = 0;
+  bool in_payload = false, masked = false;
+  uint8_t op = 0, mask[4] = {0, 0, 0, 0};
+  uint64_t left = 0, pos = 0;
+  uint8_t ctrl[125];
+  size_t clen = 0;
+  String why;  // set when feed() returns false
+
+  static size_t header_len(const uint8_t* h) {
+    size_t l = 2;
+    uint8_t b = h[1] & 0x7f;
+    if (b == 126) l += 2;
+    else if (b == 127) l += 8;
+    if (h[1] & 0x80) l += 4;
+    return l;
+  }
+
+  // False when the tunnel closed or broke.
+  bool feed(uint8_t* d, size_t n, int fd, WiFiClientSecure* tls) {
+    size_t i = 0;
+    while (i < n || (in_payload && left == 0)) {
+      if (!in_payload) {
+        hdr[hlen++] = d[i++];
+        if (hlen < 2 || hlen < header_len(hdr)) continue;
+        op = hdr[0] & 0x0f;
+        uint8_t b = hdr[1] & 0x7f;
+        size_t p = 2;
+        if (b == 126) {
+          left = (uint64_t)hdr[2] << 8 | hdr[3];
+          p = 4;
+        } else if (b == 127) {
+          left = 0;
+          for (int k = 0; k < 8; ++k) left = left << 8 | hdr[2 + k];
+          p = 10;
+        } else {
+          left = b;
+        }
+        masked = hdr[1] & 0x80;
+        if (masked) memcpy(mask, hdr + p, 4);
+        hlen = 0;
+        pos = 0;
+        clen = 0;
+        in_payload = true;
+        if (op >= 8 && left > sizeof(ctrl)) { why = "bad WebSocket frame"; return false; }
+      }
+      size_t take = (size_t)std::min<uint64_t>(left, n - i);
+      uint8_t* c = d + i;
+      if (masked)
+        for (size_t k = 0; k < take; ++k) c[k] ^= mask[(pos + k) & 3];
+      if (op >= 8) {
+        memcpy(ctrl + clen, c, take);
+        clen += take;
+      } else {
+        for (size_t off = 0; off < take;) {
+          int k = send(fd, c + off, take - off, 0);
+          if (k <= 0) { why = "session closed"; return false; }
+          off += k;
+        }
+      }
+      i += take;
+      pos += take;
+      left -= take;
+      if (left == 0) {
+        in_payload = false;
+        if (op == 8) { why = "the tunnel closed the connection"; return false; }
+        if (op == 9 && !ws_send(tls, 0xA, ctrl, clen)) { why = "tunnel write failed"; return false; }
+      }
+    }
+    return true;
+  }
+};
+
+bool SshClient::open_cf(const SshTarget& t, SshUi& ui, int& fd) {
+  ui.message(("via Cloudflare Tunnel https://" + t.host + " ...\r\n").c_str());
+  cf_tls_ = new (std::nothrow) WiFiClientSecure;
+  if (!cf_tls_) {
+    ui.message("out of memory for the tunnel\r\n");
+    return false;
+  }
+  cf_tls_->setInsecure();
+  cf_tls_->setHandshakeTimeout(15);
+  if (!cf_tls_->connect(t.host.c_str(), 443)) {
+    ui.message(("could not reach https://" + t.host + "\r\n").c_str());
+    return false;
+  }
+  uint8_t nonce[16];
+  esp_fill_random(nonce, sizeof(nonce));
+  unsigned char key[32];
+  size_t klen = 0;
+  mbedtls_base64_encode(key, sizeof(key), &klen, nonce, sizeof(nonce));
+  String req = "GET / HTTP/1.1\r\nHost: " + t.host +
+               "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + String((const char*)key) +
+               "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: PaperTerminal\r\n";
+  if (t.cf_id.length())
+    req += "CF-Access-Client-Id: " + t.cf_id + "\r\nCF-Access-Client-Secret: " + t.cf_secret + "\r\n";
+  req += "\r\n";
+  if (cf_tls_->write((const uint8_t*)req.c_str(), req.length()) != req.length()) {
+    ui.message("tunnel: request failed\r\n");
+    return false;
+  }
+  // The response head, read byte by byte so nothing after it is taken from the stream.
+  String head;
+  for (uint32_t t0 = millis(); head.indexOf("\r\n\r\n") < 0;) {
+    int c = cf_tls_->read();
+    if (c >= 0) {
+      head += (char)c;
+      if (head.length() > 8192) break;
+      continue;
+    }
+    if (!cf_tls_->connected() || millis() - t0 > 15000) break;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  String status = head.substring(0, std::max(0, head.indexOf("\r\n")));
+  int sp = status.indexOf(' ');
+  int code = sp > 0 ? status.substring(sp + 1).toInt() : 0;
+  if (code != 101) {
+    usb_printf("[ssh] tunnel answered: %s\r\n", status.c_str());
+    if (!code) {
+      ui.message("tunnel: no answer\r\n");
+    } else if (code == 302 || code == 401 || code == 403) {
+      ui.message(t.cf_id.length()
+                     ? ("tunnel: Cloudflare Access refused the service token (HTTP " + String(code) + ")\r\n").c_str()
+                     : ("tunnel: Cloudflare Access wants a login (HTTP " + String(code) +
+                        "): set a service token with host token <name>\r\n").c_str());
+    } else {
+      ui.message(("tunnel: no WebSocket (" + status + ")\r\n").c_str());
+    }
+    return false;
+  }
+  int cli = -1;
+  if (!loopback(ui, cli)) return false;
+  bridge_stop_ = false;
+  if (xTaskCreatePinnedToCore(&SshClient::cf_bridge_main, "sshcf", 12 * 1024, this, 3, &bridge_task_, 1) != pdPASS) {
+    bridge_task_ = nullptr;
+    ::close(cli);
+    ui.message(("tunnel bridge: out of memory (" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)) +
+                " B internal block free)\r\n").c_str());
+    return false;
+  }
+  fd = cli;
+  return true;
+}
+
+// Owns cf_tls_ once started: pumps WebSocket <-> loopback socket.
+void SshClient::cf_bridge_main(void* arg) {
+  auto* self = static_cast<SshClient*>(arg);
+  WiFiClientSecure* tls = self->cf_tls_;
+  static uint8_t in[2048], out[2048];
+  WsReader ws;
+  uint32_t busy_turns = 0;
+  while (!self->bridge_stop_) {
+    bool idle = true;
+    int avail = tls->available();
+    if (avail > 0) {
+      int n = tls->read(in, std::min<size_t>(avail, sizeof(in)));
+      if (n > 0) {
+        idle = false;
+        if (!ws.feed(in, n, self->bridge_fd_, tls)) break;
+      }
+    } else if (avail < 0 || !tls->connected()) {
+      ws.why = "the tunnel connection dropped";
+      break;
+    }
+    int m = recv(self->bridge_fd_, out, sizeof(out), MSG_DONTWAIT);
+    if (m > 0) {
+      idle = false;
+      if (!ws_send(tls, 0x2, out, m)) { ws.why = "tunnel write failed"; break; }
+    } else if (m == 0) {
+      ws_send(tls, 0x8, nullptr, 0);  // the session ended: say goodbye
+      break;
+    }
+    if (idle) vTaskDelay(pdMS_TO_TICKS(2));
+    else if (++busy_turns % 8 == 0) vTaskDelay(1);
+  }
+  if (ws.why.length()) usb_printf("[ssh] tunnel: %s\r\n", ws.why.c_str());
+  shutdown(self->bridge_fd_, SHUT_RDWR);  // the inner session sees EOF
+  self->bridge_task_ = nullptr;
+  vTaskDelete(nullptr);
 }
 
 bool SshClient::open(const SshTarget& target, const SshTarget* jump, SshUi& ui, int cols, int rows) {
@@ -253,7 +494,7 @@ bool SshClient::open(const SshTarget& target, const SshTarget* jump, SshUi& ui, 
     return false;
   }
   int fd = -1;
-  if (jump && !open_jump(*jump, target, ui, fd)) {
+  if (!open_transport(target, jump, ui, fd)) {
     close();
     return false;
   }
@@ -424,7 +665,7 @@ bool SshClient::connect_exec(const SshTarget& target, const SshTarget* jump, Ssh
     return false;
   }
   int fd = -1;
-  if (jump && !open_jump(*jump, target, ui, fd)) {
+  if (!open_transport(target, jump, ui, fd)) {
     close();
     return false;
   }
