@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Web installer page: Chinese or English by the browser's language, with a switch at the top right (remembered); the install buttons, notes and command-line instructions exist in both languages.
 - Updates keep the settings: the web installer now writes the bootloader, partition table, boot_app0 and app separately instead of the merged image, whose 0xFF padding overwrote the NVS partition (WiFi, device key, hosts, known host keys, lock, other settings) on every install. Releases add `paper_terminal-<variant>-app.bin` for updates with esptool at 0x10000; the merged image (and M5Burner) is for first installs, and the docs now say that it clears the settings.
 - E-ink ghosting under screens that never go quiet (nvitop, htop, a clock in byobu's status line): the 16-gray redraw that clears ghosting used to wait for 2.5 s without any screen update, so the touch keyboard's ghost stayed. It now also runs once no key or touch came for 2.5 s and an area has waited 6 s, in a gap between updates.
 - WebP pictures (lossy, lossless, transparency on white) in `view`, CBZ pages, `web` and `cover`, via the libwebp 1.4.0 decoder (`lib/libwebp`, about 100 KB of flash). Animated WebP is not supported.

@@ -1,10 +1,30 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PaperTerminal Installer</title>
   <meta name="description" content="Flash the PaperTerminal SSH terminal firmware onto an M5Stack PaperS3 from the browser.">
+  <script>
+    // Language: a choice made with the switch (kept in this browser), else the browser's own
+    // languages (any zh* -> Chinese), else English. Runs before the body is drawn, so the other
+    // language never flashes up. Without JavaScript both languages are shown.
+    (function () {
+      var lang = null;
+      try { lang = localStorage.getItem("pt-lang"); } catch (e) {}
+      if (lang !== "zh" && lang !== "en") {
+        var prefs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+        lang = "en";
+        for (var i = 0; i < prefs.length; i++) {
+          var p = String(prefs[i]).toLowerCase();
+          if (p.indexOf("zh") === 0) { lang = "zh"; break; }
+          if (p.indexOf("en") === 0) break;
+        }
+      }
+      document.documentElement.className = "lang-" + lang;
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    })();
+  </script>
   <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
   <style>
     :root {
@@ -21,12 +41,15 @@
       --bg: #16171a; --fg: #ececef; --muted: #a3a6ad; --line: #34363c; --card: #1f2125;
       --accent: #5b9bff; --warn-bg: #2d2615; --warn-line: #7a6326;
     }
+    html.lang-zh .en, html.lang-en .zh { display: none !important; }
+    html:not(.lang-zh):not(.lang-en) #lang-switch { display: none; }
     * { box-sizing: border-box; }
     body {
       margin: 0; background: var(--bg); color: var(--fg);
       font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     }
     main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
     h1 { font-size: 28px; margin: 0 0 4px; }
     h2 { font-size: 20px; margin: 32px 0 8px; }
     p, li { color: var(--fg); }
@@ -36,75 +59,90 @@
     .card h3 { margin: 0 0 4px; font-size: 18px; }
     .card p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
     .note { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 12px 16px; }
-    code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
+    code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; overflow-wrap: anywhere; }
     a { color: var(--accent); }
-    img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+    img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
     esp-web-install-button button[slot="activate"] {
       font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 0;
       background: var(--accent); color: #fff; cursor: pointer;
     }
-    hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+    #lang-switch {
+      font: inherit; font-size: 14px; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+      background: transparent; color: var(--accent); border: 1px solid var(--line); white-space: nowrap;
+    }
   </style>
 </head>
 <body>
 <main>
-  <h1>PaperTerminal</h1>
-  <p class="sub">M5Stack PaperS3 上的独立 SSH 终端 · A standalone SSH terminal for the M5Stack PaperS3</p>
+  <header>
+    <h1>PaperTerminal</h1>
+    <button id="lang-switch" type="button"><span class="zh">English</span><span class="en">中文</span></button>
+  </header>
+  <p class="sub">
+    <span class="zh">M5Stack PaperS3 上的独立 SSH 终端</span>
+    <span class="en">A standalone SSH terminal for the M5Stack PaperS3</span>
+  </p>
 
   <img src="images/console.png" alt="PaperTerminal console with the on-screen keyboard" width="960" height="540">
 
-  <h2>网页刷机</h2>
-  <p>用 Chrome 或 Edge（桌面版，需要 Web Serial）打开本页，USB-C 连接 PaperS3，选择一个版本：</p>
+  <h2><span class="zh">网页刷机</span><span class="en">Install from the browser</span></h2>
+  <p class="zh">用 Chrome 或 Edge（桌面版，需要 Web Serial）打开本页，USB-C 连接 PaperS3，选择一个版本：</p>
+  <p class="en">Open this page in desktop Chrome or Edge (Web Serial is required), connect the PaperS3 over USB-C and pick a variant:</p>
   <div class="grid">
     <div class="card">
-      <h3>full（推荐）</h3>
-      <p>SSH、触摸键盘、Sixel 图片、阅读器、浏览器、ping / scp / wget、microSD 文件命令、剪贴板、自定义关机封面、5 种字号。</p>
+      <h3><span class="zh">full（推荐）</span><span class="en">full (recommended)</span></h3>
+      <p class="zh">SSH、触摸键盘、Sixel 图片、阅读器、浏览器、ping / scp / wget、microSD 文件命令、剪贴板、自定义关机封面、5 种字号。</p>
+      <p class="en">SSH, touch keyboard, Sixel pictures, reader, web browser, ping / scp / wget, microSD file commands, clipboard, custom power-off cover, five font sizes.</p>
       <esp-web-install-button manifest="manifest-full.json">
-        <button slot="activate">安装 full</button>
-        <span slot="unsupported">此浏览器不支持 Web Serial，请用桌面版 Chrome / Edge。</span>
-        <span slot="not-allowed">需要通过 https 打开本页。</span>
+        <button slot="activate"><span class="zh">安装 full</span><span class="en">Install full</span></button>
+        <span slot="unsupported"><span class="zh">此浏览器不支持 Web Serial，请用桌面版 Chrome / Edge。</span><span class="en">This browser has no Web Serial: use desktop Chrome or Edge.</span></span>
+        <span slot="not-allowed"><span class="zh">需要通过 https 打开本页。</span><span class="en">This page must be opened over https.</span></span>
       </esp-web-install-button>
     </div>
     <div class="card">
       <h3>lite</h3>
-      <p>SSH、触摸键盘、Sixel、剪贴板、命令历史（仅内存），2 种字号（12×24、16×32）。没有阅读器、浏览器和网络 / 文件工具。</p>
+      <p class="zh">SSH、触摸键盘、Sixel、剪贴板、命令历史（仅内存），2 种字号（12×24、16×32）。没有阅读器、浏览器和网络 / 文件工具。</p>
+      <p class="en">SSH terminal, touch keyboard, Sixel, clipboard, in-memory command history, two font sizes (12×24, 16×32). No reader, browser, network or file tools.</p>
       <esp-web-install-button manifest="manifest-lite.json">
-        <button slot="activate">安装 lite</button>
-        <span slot="unsupported">此浏览器不支持 Web Serial，请用桌面版 Chrome / Edge。</span>
-        <span slot="not-allowed">需要通过 https 打开本页。</span>
+        <button slot="activate"><span class="zh">安装 lite</span><span class="en">Install lite</span></button>
+        <span slot="unsupported"><span class="zh">此浏览器不支持 Web Serial，请用桌面版 Chrome / Edge。</span><span class="en">This browser has no Web Serial: use desktop Chrome or Edge.</span></span>
+        <span slot="not-allowed"><span class="zh">需要通过 https 打开本页。</span><span class="en">This page must be opened over https.</span></span>
       </esp-web-install-button>
     </div>
   </div>
 
-  <h2>注意</h2>
+  <h2><span class="zh">注意</span><span class="en">Notes</span></h2>
   <div class="note">
-    <ul>
+    <ul class="zh" lang="zh-CN">
       <li><b>第一次刷机</b>（机器里还是出厂固件）：浏览器可能连不上或无法自动复位。先让芯片进下载模式：USB 连着电脑，长按电源键直到背面的灯闪红色，然后再点“安装”。</li>
       <li><b>刷完之后</b>芯片可能仍停在下载模式，屏幕没有变化：长按电源键关机，拔掉 USB 再插上，短按电源键开机。</li>
       <li>安装时询问“清除设备”（erase）：从出厂固件或其它固件换过来时建议勾选；以后升级 PaperTerminal 不要勾选，否则 WiFi、密钥、主机列表和书签都会被清掉。不勾选时本页只写入程序相关的部分，设置会保留。</li>
       <li>装好以后：<code>wifi "&lt;ssid&gt;"</code> → <code>keygen</code> → <code>pubkey</code> → <code>host add myserver user@example.com</code> → <code>ssh myserver</code>。完整说明见 <a href="https://github.com/Kymer0615/paper_terminal/blob/main/README.zh-CN.md">中文 README</a>。</li>
+      <li>安装过程中弹出的对话框由 ESP Web Tools 提供，只有英文。</li>
     </ul>
-  </div>
-
-  <hr>
-
-  <h2 lang="en">Install from the browser</h2>
-  <div lang="en">
-    <p>Open this page in desktop Chrome or Edge (Web Serial is required), connect the PaperS3 over USB-C and pick a variant above:
-      <b>full</b> has everything (reader, web browser, network and file tools, custom cover, five font sizes);
-      <b>lite</b> is the SSH terminal with the touch keyboard, Sixel, clipboard and in-memory history, with two font sizes.</p>
-    <ul>
+    <ul class="en" lang="en">
       <li><b>First flash</b> (factory firmware still on the device): if the browser cannot connect or reset it, put the chip into download mode first: with USB connected, hold the power button until the LED on the back blinks red, then press Install.</li>
       <li><b>After flashing</b> the chip may stay in ROM download mode and the screen does not change: long-press the power button to switch off, unplug and replug USB, then short-press the power button.</li>
       <li>When asked whether to <b>erase</b> the device: yes when coming from the factory or another firmware; no when updating PaperTerminal (erasing clears WiFi, the device key, saved hosts and bookmarks). Without erase, this page writes only the bootloader, partition table and app, so the settings are kept.</li>
       <li>Then: <code>wifi "&lt;ssid&gt;"</code>, <code>keygen</code>, <code>pubkey</code>, <code>host add myserver user@example.com</code>, <code>ssh myserver</code>. See the <a href="https://github.com/Kymer0615/paper_terminal#readme">README</a>.</li>
     </ul>
-    <p>Prefer the command line? From the
-      <a href="https://github.com/Kymer0615/paper_terminal/releases">releases</a>: first install
-      <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code> (this single image
-      clears the settings); updates <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code>
-      (settings kept).</p>
   </div>
+
+  <h2><span class="zh">用命令行刷</span><span class="en">From the command line</span></h2>
+  <p class="zh">从 <a href="https://github.com/Kymer0615/paper_terminal/releases">Releases</a> 下载，先 <code>pip install esptool</code>。首次安装：
+    <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code>（这个单文件镜像会清掉设置）；升级：
+    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code>（设置保留）。</p>
+  <p class="en">From the <a href="https://github.com/Kymer0615/paper_terminal/releases">releases</a>, with <code>pip install esptool</code>. First install:
+    <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code> (this single image clears the settings); updates:
+    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code> (settings kept).</p>
 </main>
+<script>
+  document.getElementById("lang-switch").addEventListener("click", function () {
+    var lang = document.documentElement.className === "lang-zh" ? "en" : "zh";
+    document.documentElement.className = "lang-" + lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    try { localStorage.setItem("pt-lang", lang); } catch (e) {}
+  });
+</script>
 </body>
 </html>

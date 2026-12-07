@@ -1,7 +1,13 @@
 # Web installer (GitHub Pages)
 
 `docs/` is the browser installer: `index.html` uses [ESP Web Tools](https://esphome.github.io/esp-web-tools/)
-(pinned: `esp-web-tools@10.5.2` from unpkg) with one manifest per variant:
+(pinned: `esp-web-tools@10.5.2` from unpkg) with one manifest per variant. The page is in Chinese or
+English, picked from the browser's languages (any `zh*` first: Chinese, otherwise English); the
+switch at the top right overrides it and is remembered in `localStorage` (`pt-lang`). Without
+JavaScript both languages are shown. The install dialogs themselves come from ESP Web Tools and
+are English only.
+
+Manifests:
 
 | File | Points at |
 |---|---|
