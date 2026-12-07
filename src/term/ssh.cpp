@@ -389,6 +389,9 @@ bool SshClient::open_cf(const SshTarget& t, SshUi& ui, int& fd) {
     ui.message(("could not reach https://" + t.host + "\r\n").c_str());
     return false;
   }
+  usb_printf("[ssh] tunnel TLS up (internal free %u, largest %u)\r\n",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   uint8_t nonce[16];
   esp_fill_random(nonce, sizeof(nonce));
   unsigned char key[32];

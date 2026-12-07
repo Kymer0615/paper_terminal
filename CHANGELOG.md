@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- mbedTLS allocations of 4 KB and more (TLS record buffers) now come from PSRAM: the framework build puts them all in internal RAM, which left an SSH session inside a TLS tunnel without the internal block the AES hardware needs (`esp-aes: Failed to allocate memory`). Small allocations stay internal.
 - SSH through a Cloudflare Tunnel without cloudflared: `host add <name> user@<hostname> via cloudflare` (and `ssh user@host via cloudflare`) opens a WebSocket to `https://<hostname>` and runs SSH inside it, like `cloudflared access ssh`. `host token <name>` stores a Cloudflare Access service token for hostnames behind Access. Works for `ssh`, `scp`, `view` and `cover auto`; not combined with a jump host yet.
 - Touch keyboard: the `@` key on the 123 page typed nothing (its action "@" was taken for one of the keyboard's own "@NAME" functions).
 - WPA2-Enterprise WiFi (eduroam and the like): `wifi -e <ssid> [pap]` asks for the username, password, outer identity and a CA certificate on the microSD card (PEM or DER, stored with the settings). PEAP and TTLS with MSCHAPv2, or TTLS-PAP; without a CA the server is not checked and the command warns. `wifi` and joining now report the last error (wrong password, network not found, 802.1X refused, ...); `scan` marks enterprise networks.

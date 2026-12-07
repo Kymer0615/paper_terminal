@@ -7,6 +7,8 @@
 
 #include <M5Unified.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include <libssh_esp32.h>
 #include <lgfx/v1/platforms/esp32/Panel_EPD.hpp>
 
@@ -666,7 +668,21 @@ static const char* reset_name(esp_reset_reason_t r) {
   }
 }
 
+// mbedTLS allocates from internal RAM only in this framework build (CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC).
+// A TLS connection's record buffers alone are over 20 KB of it, which left an SSH session inside
+// a TLS tunnel (Cloudflare) without the internal block the AES hardware needs for its DMA. Large
+// blocks go to PSRAM instead; small ones stay internal (faster), falling back to PSRAM when full.
+static void* mbedtls_calloc_pt(size_t n, size_t size) {
+  if (size && n > SIZE_MAX / size) return nullptr;
+  size_t total = n * size;
+  constexpr uint32_t INT = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, EXT = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  void* p = heap_caps_calloc(1, total, total >= 4096 ? EXT : INT);
+  return p ? p : heap_caps_calloc(1, total, total >= 4096 ? INT : EXT);
+}
+static void mbedtls_free_pt(void* p) { heap_caps_free(p); }
+
 void setup() {
+  mbedtls_platform_set_calloc_free(mbedtls_calloc_pt, mbedtls_free_pt);
   g_reset_reason = esp_reset_reason();
   Serial.setRxBufferSize(4096);
   Serial.setTxTimeoutMs(2);  // never 0: see usblog.h
