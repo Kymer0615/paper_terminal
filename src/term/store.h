@@ -20,7 +20,15 @@ struct Host {
 void begin();
 
 bool wifi(String& ssid, String& pass);
-void set_wifi(const String& ssid, const String& pass);
+void set_wifi(const String& ssid, const String& pass);  // a personal (or open) network
+// WPA2-Enterprise (802.1X, e.g. eduroam): `inner` is "mschapv2" (PEAP, or TTLS with MSCHAPv2) or
+// "pap" (TTLS-PAP); `anon` is the outer identity ("" = the username); `ca` the server's CA as PEM
+// ("" = the server is not checked). For a personal network `inner` is "".
+struct WifiEap {
+  String inner, user, anon, ca;
+};
+bool wifi_eap(WifiEap& e);  // false: the saved network is not an enterprise one
+bool set_wifi_eap(const String& ssid, const String& pass, const WifiEap& e);  // false: the CA did not fit, nothing saved
 
 String private_key();  // OpenSSH private key text, empty if none
 void set_private_key(const String& key);

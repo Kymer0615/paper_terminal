@@ -29,6 +29,7 @@
 #include "clipboard.h"
 #include "view.h"
 #include "vt.h"
+#include "wifi_join.h"
 
 #if !defined(CONFIG_SPIRAM_MODE_OCT)
 #error "PaperS3 needs the OPI PSRAM build (memory_type = qio_opi)"
@@ -488,10 +489,9 @@ static void forward_keys(const char* buf, int n) {
 
 // WiFi, the banner and the prompt: at boot, or once the passcode was entered.
 static void start_console() {
-  String ssid, pass;
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
-  if (store::wifi(ssid, pass)) WiFi.begin(ssid.c_str(), pass.c_str());
+  wifi_join();
   g_console.banner();
   usb_printf("[boot] reset reason %d\r\n", (int)g_reset_reason);
   g_console.prompt();

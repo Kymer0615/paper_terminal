@@ -23,6 +23,7 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - [安装](#安装)
 - [快速上手](#快速上手)
 - [命令参考](#命令参考)
+  - [企业 WiFi（eduroam）](#企业-wifieduroam)
 - [触摸键盘](#触摸键盘)
 - [屏幕旋转和字号](#屏幕旋转和字号)
 - [图片（Sixel）和 yazi](#图片sixel和-yazi)
@@ -114,6 +115,7 @@ SSH 会话里先回车，再输入 `~.` 断开（和 OpenSSH 一样；`~~` 发�
 
 ```
 wifi "<ssid>"                      save and join a network (asks for the password, not shown)
+wifi -e "<ssid>" [pap]             join a WPA2-Enterprise network such as eduroam (asks for the login)
 wifi                               show the state
 scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
@@ -152,6 +154,26 @@ cover lock [<picture> | <host>:<picture> | show | off]   锁开着时关机改�
 ```
 
 命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）。
+
+### 企业 WiFi（eduroam）
+
+WPA2-Enterprise 网络（802.1X，用户名加密码登录，例如 eduroam）用 `wifi -e` 连接。`scan` 会在这类网络后面标 `(enterprise: wifi -e)`。
+
+```sh
+pt> wifi -e eduroam
+username (often the full address, user@example.edu): user@example.edu
+password (not shown):
+outer identity, e.g. anonymous@example.edu (Enter: the username): anonymous@example.edu
+CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): /eduroam-ca.pem
+joining eduroam ... (q: stop waiting)
+connected, 10.12.34.56
+```
+
+- **认证方式**：默认支持 PEAP，以及内层为 MSCHAPv2 的 EAP-TTLS（用哪个由服务器决定）。内层是 PAP 的 TTLS 要加 `pap`：`wifi -e eduroam pap`。不支持只用证书登录的 EAP-TLS。
+- **CA 证书**：学校或机构的 eduroam / IT 说明页会写明（或提供下载）给 RADIUS 服务器签名的 CA。把它放到 microSD 卡上（PEM 或 DER 都行）并输入路径。证书会和设置一起保存，之后不再需要卡。不给 CA 时不会校验服务器，同名的假热点可能骗到密码，命令会给出警告。只校验证书是否由这个 CA 签发，不校验证书里的服务器名（框架自带的 supplicant 做不到），所以机构自建的私有 CA 比公共 CA 更安全。
+- **外层身份**：在 TLS 隧道建立之前以明文发送。很多机构建议填 `anonymous@<realm>`；直接回车就用用户名。
+- `wifi` 显示保存的登录信息（不显示密码）、是否校验服务器，没连上时还显示最近的错误。用 `wifi "<ssid>"` 换回个人网络。
+- 只能连 2.4 GHz 的接入点。
 
 ### 时区
 
@@ -428,7 +450,7 @@ python3 tools/mkfont.py --all --preview /tmp/preview.png
 - **按电源键后先关机了**：这是设计行为（见[电源键](#电源键关机和封面)）；电池耗尽后第一次开机需要再按一次。
 - **`ssh` 提示主机密钥变了**：确认服务器确实换了密钥后 `forget host:port`，再连一次。
 - **服务器拒绝认证**：检查 `pubkey` 的整行是否加进了 `authorized_keys`（一行，不能断开）；只支持公钥认证，不支持密码登录。
-- **WiFi**：只支持 2.4 GHz、WPA/WPA2 个人网络（不支持企业认证 / 需要网页登录的网络）。`wifi` 和 `scan` 查看状态。
+- **WiFi**：只支持 2.4 GHz。支持个人网络（WPA/WPA2/WPA3 密码）和用户名加密码登录的 WPA2-Enterprise 网络（见[企业 WiFi](#企业-wifieduroam)）；不支持需要网页登录的网络。`wifi` 查看状态和最近的错误，`scan` 列出网络。
 - **https 不校验证书**（`wget`、`web`）：设备上没有 CA 证书库，只适合看公开内容，不要用来下载需要保证完整性的东西。SSH 不受影响（主机密钥有检查）。
 - **时钟**：时间来自 NTP，连上 WiFi 后才有；默认 UTC，用 `tz` 设置时区（见[时区](#时区)）。
 - **残影**：Fn 页的 Rfsh 或 `refresh` 闪屏全刷；`epd 20` 之类加长帧周期会更干净但更慢。

@@ -17,6 +17,7 @@
 #include "picture.h"
 #include "sdcard.h"
 #include "store.h"
+#include "wifi_join.h"
 
 namespace term {
 
@@ -246,7 +247,7 @@ void Console::update_cover_auto() {
   if (WiFi.status() != WL_CONNECTED) {
     String ssid, pass;
     if (store::wifi(ssid, pass)) {
-      WiFi.begin(ssid.c_str(), pass.c_str());
+      wifi_join();
       for (uint32_t t0 = millis(); WiFi.status() != WL_CONNECTED && millis() - t0 < 8000;) delay(100);
     }
     if (WiFi.status() != WL_CONNECTED) { vt_->print("no WiFi: keeping the last cover\r\n"); pump(); return; }

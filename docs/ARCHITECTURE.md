@@ -78,6 +78,13 @@ Persistent settings (WiFi, device key, hosts, known host keys, font, rotation, r
 are in NVS (`store.cpp`). Bookmarks and the cover pictures (`/cover.bin`, `/cover_lock.bin`) are
 files on LittleFS in the `spiffs` partition.
 
+`wifi_join.cpp` joins the saved network at boot, after `wifi` and before the cover update: a
+personal network with `WiFi.begin(ssid, password)`, or WPA2-Enterprise through the IDF supplicant
+(`esp_wifi_sta_wpa2_ent_*`: outer identity, username, password, TTLS inner method, CA as PEM).
+The supplicant keeps a pointer to the CA rather than a copy, so the PEM text lives in a static
+`String`, and its length passed includes the terminating NUL (mbedtls reads PEM only that way).
+Reconnects after a drop are left to the Arduino WiFi library, which reuses that configuration.
+
 ## Reader and browser (`PT_VIEW`, `PT_WEB`)
 
 * `rd_doc.cpp` turns txt (UTF-8 / UTF-16 / GBK), Markdown, HTML and EPUB (via `rd_zip.cpp`) into

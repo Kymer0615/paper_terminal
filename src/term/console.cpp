@@ -7,6 +7,8 @@
 
 #include <SD.h>
 
+#include <memory>
+
 #include <M5Unified.h>
 #include <WiFi.h>
 
@@ -25,6 +27,7 @@
 #include "store.h"
 #include "tzdb.h"
 #include "usblog.h"
+#include "wifi_join.h"
 
 namespace term {
 
@@ -153,6 +156,7 @@ void Console::message(const char* text) {
 
 String Console::read_line_blocking(bool echo, bool mask) {
   String s;
+  read_cancelled_ = false;
   int esc = 0;  // escape sequences (arrow keys etc.) are skipped, not typed
   for (;;) {
     char buf[32];
@@ -176,6 +180,7 @@ String Console::read_line_blocking(bool echo, bool mask) {
         }
       } else if (c == 0x03) {  // Ctrl-C
         vt_->print("^C\r\n");
+        read_cancelled_ = true;
         return "";
       } else if (mask) {  // secrets: printable ASCII only, one * each
         if ((uint8_t)c >= 0x20 && (uint8_t)c < 0x7F) {
@@ -538,6 +543,7 @@ static String font_sizes(const char* sep) {
 void Console::cmd_help() {
   vt_->print(
       "  wifi \"<ssid>\"                 save and join a network (asks for the password)\r\n"
+      "  wifi -e \"<ssid>\" [pap]        join a WPA2-Enterprise network, e.g. eduroam (asks for the login)\r\n"
       "  wifi                          show state\r\n"
       "  scan                          list networks\r\n"
       "  keygen [-f]                   create the device ed25519 key (-f replaces it)\r\n"
@@ -604,6 +610,8 @@ void Console::cmd_wifi(const std::vector<String>& a) {
   if (a.size() == 1) {
     String ssid, pass;
     store::wifi(ssid, pass);
+    store::WifiEap e;
+    bool eap = store::wifi_eap(e);
     if (WiFi.status() == WL_CONNECTED)
       vt_->printf("connected to %s, %s, RSSI %d dBm\r\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
                   WiFi.RSSI());
@@ -611,6 +619,19 @@ void Console::cmd_wifi(const std::vector<String>& a) {
       vt_->printf("not connected (saved network: %s)\r\n", ssid.c_str());
     else
       vt_->print("no network saved\r\n");
+    if (eap)
+      vt_->printf("802.1X: %s as %s%s%s, %s\r\n", wifi_eap_name(e.inner), e.user.c_str(),
+                  e.anon.length() ? ", outer identity " : "", e.anon.c_str(),
+                  e.ca.length() ? "server checked against the saved CA" : "server NOT checked (no CA)");
+    int r = wifi_last_reason();
+    if (WiFi.status() != WL_CONNECTED && r) {
+      const char* t = wifi_reason_text(r);
+      vt_->printf("last error: %d%s%s\r\n", r, *t ? ", " : "", t);
+    }
+    return;
+  }
+  if (a[1] == "-e") {
+    cmd_wifi_eap(a);
     return;
   }
   String ssid = a[1], pass;
@@ -623,9 +644,84 @@ void Console::cmd_wifi(const std::vector<String>& a) {
   }
   store::set_wifi(ssid, pass);
   WiFi.disconnect();
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid.c_str(), pass.c_str());
-  vt_->printf("joining %s ...\r\n", ssid.c_str());
+  wifi_join();
+  wait_wifi(ssid);
+}
+
+// wifi -e <ssid> [pap]: a WPA2-Enterprise network (eduroam and the like).
+void Console::cmd_wifi_eap(const std::vector<String>& a) {
+  if (a.size() < 3 || a.size() > 4 || (a.size() == 4 && a[3] != "pap" && a[3] != "mschapv2")) {
+    vt_->print("usage: wifi -e \"<ssid>\" [pap]   (pap: TTLS-PAP; default PEAP or TTLS with MSCHAPv2)\r\n");
+    return;
+  }
+  String ssid = a[2];
+  store::WifiEap e;
+  e.inner = a.size() == 4 ? a[3] : String("mschapv2");
+  vt_->print("username (often the full address, user@example.edu): ");
+  pump();
+  e.user = read_line_blocking(true);
+  e.user.trim();
+  if (!e.user.length()) { vt_->print("cancelled\r\n"); return; }
+  vt_->print("password (not shown): ");
+  pump();
+  String pass = read_line_blocking(false);
+  if (!pass.length()) { vt_->print("cancelled\r\n"); return; }
+  vt_->print("outer identity, e.g. anonymous@example.edu (Enter: the username): ");
+  pump();
+  e.anon = read_line_blocking(true);
+  if (read_cancelled_) return;
+  e.anon.trim();
+  vt_->print("CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): ");
+  pump();
+  String path = read_line_blocking(true);
+  if (read_cancelled_) return;
+  path.trim();
+  if (path.length()) {
+    String err;
+    if (!sd_mount(err)) { vt_->printf("%s: nothing saved\r\n", err.c_str()); return; }
+    File f = SD.open(sd_abs(path), FILE_READ);
+    if (!f || f.isDirectory()) { vt_->printf("%s: not found, nothing saved\r\n", path.c_str()); return; }
+    size_t n = f.size();
+    if (n > 32 * 1024) { vt_->print("file too large for a CA certificate: nothing saved\r\n"); return; }
+    std::unique_ptr<uint8_t[]> buf(new uint8_t[n ? n : 1]);
+    n = f.read(buf.get(), n);
+    f.close();
+    if (!wifi_ca_pem(buf.get(), n, e.ca, err)) { vt_->printf("%s: nothing saved\r\n", err.c_str()); return; }
+    if (e.ca.length() > 6000) {
+      vt_->print("more than 6000 bytes of certificates: keep only the root CA in the file. Nothing saved\r\n");
+      return;
+    }
+  } else {
+    vt_->print("\x1b[1mwarning:\x1b[0m without a CA certificate the server is not checked: a fake access point\r\n"
+               "with the same name could capture this password. Your IT pages usually offer the CA.\r\n");
+  }
+  if (!store::set_wifi_eap(ssid, pass, e)) {
+    vt_->print("not enough room in the settings storage for the CA: nothing saved\r\n");
+    return;
+  }
+  WiFi.disconnect();
+  wifi_join();
+  wait_wifi(ssid);
+}
+
+// After joining: wait for the address (up to 20 s, q stops waiting) and say how it went.
+void Console::wait_wifi(const String& ssid) {
+  vt_->printf("joining %s ... (q: stop waiting)\r\n", ssid.c_str());
+  pump();
+  for (uint32_t t0 = millis(); millis() - t0 < 20000;) {
+    if (WiFi.status() == WL_CONNECTED) {
+      vt_->printf("connected, %s\r\n", WiFi.localIP().toString().c_str());
+      return;
+    }
+    if (interrupted()) break;
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+  int r = wifi_last_reason();
+  const char* t = wifi_reason_text(r);
+  if (r)
+    vt_->printf("not connected yet: %d%s%s (it keeps trying; wifi shows the state)\r\n", r, *t ? ", " : "", t);
+  else
+    vt_->print("not connected yet (it keeps trying; wifi shows the state)\r\n");
 }
 
 void Console::cmd_scan() {
@@ -634,9 +730,13 @@ void Console::cmd_scan() {
   view_->flush();
   WiFi.mode(WIFI_STA);
   int n = WiFi.scanNetworks();
-  for (int i = 0; i < n && i < 20; ++i)
+  for (int i = 0; i < n && i < 20; ++i) {
+    wifi_auth_mode_t m = WiFi.encryptionType(i);
     vt_->printf("  %4d dBm  %s%s\r\n", WiFi.RSSI(i), WiFi.SSID(i).c_str(),
-                WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "  (open)" : "");
+                m == WIFI_AUTH_OPEN                                         ? "  (open)"
+                : m == WIFI_AUTH_ENTERPRISE || m == WIFI_AUTH_WPA3_ENT_192 ? "  (enterprise: wifi -e)"
+                                                                            : "");
+  }
   if (n <= 0) vt_->print("  nothing found\r\n");
   WiFi.scanDelete();
 }

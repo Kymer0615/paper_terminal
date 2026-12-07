@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- WPA2-Enterprise WiFi (eduroam and the like): `wifi -e <ssid> [pap]` asks for the username, password, outer identity and a CA certificate on the microSD card (PEM or DER, stored with the settings). PEAP and TTLS with MSCHAPv2, or TTLS-PAP; without a CA the server is not checked and the command warns. `wifi` and joining now report the last error (wrong password, network not found, 802.1X refused, ...); `scan` marks enterprise networks.
 - Web installer page: Chinese or English by the browser's language, with a switch at the top right (remembered); the install buttons, notes and command-line instructions exist in both languages.
 - Updates keep the settings: the web installer now writes the bootloader, partition table, boot_app0 and app separately instead of the merged image, whose 0xFF padding overwrote the NVS partition (WiFi, device key, hosts, known host keys, lock, other settings) on every install. Releases add `paper_terminal-<variant>-app.bin` for updates with esptool at 0x10000; the merged image (and M5Burner) is for first installs, and the docs now say that it clears the settings.
 - E-ink ghosting under screens that never go quiet (nvitop, htop, a clock in byobu's status line): the 16-gray redraw that clears ghosting used to wait for 2.5 s without any screen update, so the touch keyboard's ghost stayed. It now also runs once no key or touch came for 2.5 s and an area has waited 6 s, in a gap between updates.

@@ -70,6 +70,8 @@ class Console : public SshUi {
   void run(const String& line);
   void cmd_help();
   void cmd_wifi(const std::vector<String>& a);
+  void cmd_wifi_eap(const std::vector<String>& a);
+  void wait_wifi(const String& ssid);
   void cmd_scan();
   void cmd_status();
   void cmd_keygen(const std::vector<String>& a);
@@ -158,6 +160,7 @@ class Console : public SshUi {
   void cmd_view(const std::vector<String>& a);
   void cmd_web(const std::vector<String>& a);  // web.cpp
   String read_line_blocking(bool echo, bool mask = false);  // mask: a * per character
+  bool read_cancelled_ = false;  // the last read_line_blocking ended with Ctrl-C
 
   Vt* vt_ = nullptr;
   View* view_ = nullptr;

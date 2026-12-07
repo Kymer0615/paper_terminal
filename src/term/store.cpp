@@ -2,6 +2,8 @@
 
 #include <Preferences.h>
 
+#include <vector>
+
 namespace store {
 
 static Preferences prefs;
@@ -47,9 +49,47 @@ bool wifi(String& ssid, String& pass) {
   return ssid.length() > 0;
 }
 
+static void clear_wifi_eap() {
+  for (const char* k : {"weap", "wuser", "wanon", "wca"})
+    if (prefs.isKey(k)) prefs.remove(k);
+}
+
 void set_wifi(const String& ssid, const String& pass) {
+  clear_wifi_eap();
   prefs.putString("ssid", ssid);
   prefs.putString("pass", pass);
+}
+
+bool wifi_eap(WifiEap& e) {
+  e = WifiEap();
+  e.inner = prefs.getString("weap", "");
+  if (!e.inner.length()) return false;
+  e.user = prefs.getString("wuser", "");
+  e.anon = prefs.getString("wanon", "");
+  size_t n = prefs.isKey("wca") ? prefs.getBytesLength("wca") : 0;
+  if (n) {
+    std::vector<char> buf(n + 1, 0);
+    prefs.getBytes("wca", buf.data(), n);
+    e.ca = String(buf.data());
+  }
+  return true;
+}
+
+bool set_wifi_eap(const String& ssid, const String& pass, const WifiEap& e) {
+  clear_wifi_eap();
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+  prefs.putString("wuser", e.user);
+  prefs.putString("wanon", e.anon);
+  // A blob, not a string: NVS strings stop at 4000 bytes.
+  if (e.ca.length() && prefs.putBytes("wca", e.ca.c_str(), e.ca.length()) != e.ca.length()) {
+    clear_wifi_eap();  // no network saved rather than one that silently skips the server check
+    prefs.remove("ssid");
+    prefs.remove("pass");
+    return false;
+  }
+  prefs.putString("weap", e.inner);  // last: it marks the settings as complete
+  return true;
 }
 
 String private_key() { return prefs.getString("key", ""); }

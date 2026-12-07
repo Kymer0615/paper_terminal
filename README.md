@@ -25,6 +25,7 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command reference](#command-reference)
+  - [Enterprise WiFi (eduroam)](#enterprise-wifi-eduroam)
 - [Touch keyboard](#touch-keyboard)
 - [Screen rotation and font size](#screen-rotation-and-font-size)
 - [Pictures (Sixel) and yazi](#pictures-sixel-and-yazi)
@@ -116,6 +117,7 @@ In an SSH session, press Enter and then type `~.` to disconnect (as in OpenSSH; 
 
 ```
 wifi "<ssid>"                      save and join a network (asks for the password, not shown)
+wifi -e "<ssid>" [pap]             join a WPA2-Enterprise network such as eduroam (asks for the login)
 wifi                               show the state
 scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
@@ -154,6 +156,26 @@ cover lock [<picture> | <host>:<picture> | show | off]   cover shown instead whi
 ```
 
 Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`).
+
+### Enterprise WiFi (eduroam)
+
+WPA2-Enterprise networks (802.1X with a username and password, such as eduroam) are joined with `wifi -e`. `scan` marks them `(enterprise: wifi -e)`.
+
+```sh
+pt> wifi -e eduroam
+username (often the full address, user@example.edu): user@example.edu
+password (not shown):
+outer identity, e.g. anonymous@example.edu (Enter: the username): anonymous@example.edu
+CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): /eduroam-ca.pem
+joining eduroam ... (q: stop waiting)
+connected, 10.12.34.56
+```
+
+- **Method**: PEAP and EAP-TTLS with MSCHAPv2 inside work by default (the server picks which). For TTLS with PAP inside, add `pap`: `wifi -e eduroam pap`. Certificate-only logins (EAP-TLS) are not supported.
+- **CA certificate**: your institution's eduroam / IT pages name or offer the CA that signed its RADIUS server certificate. Put it on the microSD card (PEM or DER) and give its path; it is stored with the settings, so the card is not needed later. Without one, the server is not checked and a fake access point with the same name could capture the password: the command warns about this. The server name in the certificate is not checked (the framework's supplicant cannot), only that the CA signed it; a private CA (as many institutions use) is therefore safer than a public one.
+- **Outer identity**: sent unencrypted before the TLS tunnel. Many institutions recommend `anonymous@<realm>`; Enter uses the username.
+- `wifi` shows the saved login (not the password), whether the server is checked and, when not connected, the last error. `wifi "<ssid>"` switches back to a personal network.
+- Only 2.4 GHz access points can be used.
 
 ### Time zone
 
@@ -433,7 +455,7 @@ For an overview of the code, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - **Pressing the power button switches the device off first**: this is by design (see [Power button](#power-button-power-off-and-cover)); after the battery ran flat, the first start needs one more press.
 - **`ssh` says the host key changed**: once you are sure the server really changed its key, run `forget host:port` and connect again.
 - **The server rejects authentication**: check that the whole line from `pubkey` was added to `authorized_keys` (one line, not broken). Only public-key authentication is supported, no password login.
-- **WiFi**: 2.4 GHz WPA/WPA2 Personal networks only (no Enterprise authentication / captive-portal networks). Use `wifi` and `scan` to check the state.
+- **WiFi**: 2.4 GHz only. Personal (WPA/WPA2/WPA3 password) and WPA2-Enterprise networks with a username and password ([eduroam](#enterprise-wifi-eduroam)); no captive-portal (web login) networks. `wifi` shows the state and the last error, `scan` lists networks.
 - **https certificates are not checked** (`wget`, `web`): the device has no CA certificate store, so use it for public content only, not for downloads whose integrity matters. SSH is not affected (host keys are checked).
 - **Clock**: the time comes from NTP and is only available once WiFi is connected; the default is UTC, set the time zone with `tz` (see [Time zone](#time-zone)).
 - **Ghosting**: Rfsh on the Fn page or `refresh` does a flashing full refresh; a longer frame period such as `epd 20` is cleaner but slower.
