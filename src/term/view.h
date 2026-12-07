@@ -67,6 +67,8 @@ class View {
   void paste_image(int x, int y, const uint8_t* px, int w, int h, int stride, uint8_t transparent);
   // `ui`: pure black/white interface (touch keyboard) that never needs the 16-gray redraw.
   void mark_dirty(int x, int y, int w, int h, bool ui = false);
+  // A key or a touch just now: the 16-gray redraw waits until the user has stopped for a while.
+  void note_input() { last_input_ms_ = millis(); }
 
   // Pushes pending changes; call frequently from the UI loop.
   void tick();
@@ -124,6 +126,7 @@ class View {
   uint8_t to_level_[256];
   RectList dirty_, dirty_ui_, lowq_;
   uint32_t first_dirty_ms_ = 0, last_draw_ms_ = 0;
+  uint32_t last_input_ms_ = 0, lowq_since_ms_ = 0;  // lowq_since_ms_: oldest area waiting for 16 grays
   uint32_t lowq_area_ = 0;
   Orient orient_ = O_LAND;
   const Font* font_ = nullptr;

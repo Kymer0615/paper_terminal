@@ -10,6 +10,11 @@ static constexpr uint32_t COALESCE_MS = 4;       // flush once no new cell arriv
 static constexpr uint32_t MAX_LATENCY_MS = 30;   // ...or once the oldest change is this old
 static constexpr uint32_t UPGRADE_IDLE_MS = 2500;  // long enough not to hit pauses while typing
 static constexpr uint32_t UPGRADE_AREA = PANEL_W * PANEL_H / 3;  // accumulated fast-updated px
+// A screen that never goes quiet (nvitop, htop, a clock in byobu's status line) would never get the
+// redraw: without keys or touches for UPGRADE_IDLE_MS, areas waiting this long are redrawn anyway,
+// in a gap between two updates.
+static constexpr uint32_t UPGRADE_MAX_WAIT_MS = 6000;
+static constexpr uint32_t UPGRADE_GAP_MS = 150;
 
 bool View::begin(lgfx::PaperEPD* epd, const Font* font) {
   epd_ = epd;
@@ -294,6 +299,7 @@ void View::flush() {
   for (int i = 0; i < dirty_.n; ++i) {
     const Rect& r = dirty_.r[i];
     push(r, pt_epd::MODE_FASTEST);
+    if (lowq_.empty()) lowq_since_ms_ = millis();
     lowq_.add(r, 24);
     lowq_area_ += r.area();
   }
@@ -311,7 +317,10 @@ void View::tick() {
   // Once the screen has been quiet: redraw the fast-updated areas in 16 grays where they show gray
   // content (drawn black/white by the 1-bit waveform), or all of them once they have been hammered
   // enough to ghost.
-  if (!pending && !lowq_.empty() && now - last_draw_ms_ >= UPGRADE_IDLE_MS) {
+  const bool quiet = now - last_draw_ms_ >= UPGRADE_IDLE_MS;
+  const bool overdue = now - last_input_ms_ >= UPGRADE_IDLE_MS && now - lowq_since_ms_ >= UPGRADE_MAX_WAIT_MS &&
+                       now - last_draw_ms_ >= UPGRADE_GAP_MS;
+  if (!pending && !lowq_.empty() && (quiet || overdue)) {
     bool all = lowq_area_ >= UPGRADE_AREA;
     for (int i = 0; i < lowq_.n; ++i)
       if (all || has_gray(lowq_.r[i])) push(lowq_.r[i], pt_epd::MODE_TEXT);

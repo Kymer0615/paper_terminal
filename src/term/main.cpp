@@ -189,6 +189,7 @@ static int read_input(char* buf, size_t len) {
   g_kbd.poll();
 #endif
   if (!g_fullscreen) g_touch.poll(hw_keyboard());
+  if (n > 0 || M5.Touch.getCount() > 0) g_view.note_input();  // typing or touching: no 16-gray redraw yet
   if (g_term_out.length() && n < (int)len) {
     int m = std::min<int>(len - n, g_term_out.length());
     memcpy(buf + n, g_term_out.c_str(), m);

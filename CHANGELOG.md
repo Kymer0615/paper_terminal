@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- E-ink ghosting under screens that never go quiet (nvitop, htop, a clock in byobu's status line): the 16-gray redraw that clears ghosting used to wait for 2.5 s without any screen update, so the touch keyboard's ghost stayed. It now also runs once no key or touch came for 2.5 s and an area has waited 6 s, in a gap between updates.
 - WebP pictures (lossy, lossless, transparency on white) in `view`, CBZ pages, `web` and `cover`, via the libwebp 1.4.0 decoder (`lib/libwebp`, about 100 KB of flash). Animated WebP is not supported.
 - `view <picture>` on the microSD card now pages through the other pictures in the same directory again (the directory was opened with a trailing slash and listed nothing).
 - Pomodoro timer (`PT_POMODORO`, on in both builds): `pomo start|pause|resume|skip|stop|show|set|sound`. Runs in the background (console, SSH, lock screen), shown in the status bar, beeps and inverts the bar at each phase change; `pomo show` is a full-screen timer with touch buttons; sessions finished per day are counted.
