@@ -19,6 +19,7 @@ constexpr char M_HEAD = '\x01';   // followed by '1'..'6'
 constexpr char M_PRE = '\x02';    // preformatted line: no justification
 constexpr char M_QUOTE = '\x03';  // indented
 constexpr char M_RULE = '\x04';   // horizontal rule (the paragraph has no text)
+constexpr char M_TABLE = '\x05';  // a table row: laid out like M_PRE, but not shaded as code
 constexpr char M_PAGE = '\x0C';   // starts a new page (the paragraph has no text)
 constexpr char BOLD_ON = '\x0E', BOLD_OFF = '\x0F';
 
@@ -26,8 +27,11 @@ constexpr char BOLD_ON = '\x0E', BOLD_OFF = '\x0F';
 // UTF-8). Hard-wrapped English text (Project Gutenberg style) is re-flowed; chapter lines
 // ("第一章 ...", "Chapter 1") become headings on a new page.
 bool txt_to_doc(const char* s, size_t n, Buf& out);
-// Markdown: headings, emphasis (bold only), lists, quotes, code blocks, rules; links -> text.
-bool md_to_doc(const char* s, size_t n, Buf& out);
+class Links;
+// Markdown: headings, emphasis (bold only), lists, quotes, code blocks, tables, rules, footnotes;
+// front matter, images and comments are dropped. Links become their text, followed by a "[n]"
+// marker when `links` is given (web pages).
+bool md_to_doc(const char* s, size_t n, Buf& out, Links* links = nullptr);
 // Links of a web page: each is "label[n]" in the document (n = index + 1) and an href as written
 // in the page (the browser resolves them against the page URL).
 class Links {

@@ -5,6 +5,7 @@
 #                                 boot_app0 it holds 0xFF over the NVS partition (0x9000-0xdfff), so
 #                                 flashing it clears the settings: WiFi, device key, hosts, ...
 #   paper_terminal-<env>-app.bin  the application alone, for updates at 0x10000 (settings kept)
+#   paper_terminal-emoji.bin      (full) the emoji partition's data, for 0x650000 (tools/emoji_image.py)
 #   <env>/bootloader.bin, <env>/partitions.bin, <env>/boot_app0.bin, <env>/firmware.bin
 #                                 the separate parts, which the web installer writes one by one
 #                                 (NVS is not touched, so an update keeps the settings), and
@@ -13,7 +14,8 @@
 #
 # The images, offsets and --flash_mode / --flash_freq / --flash_size are exactly what
 # `pio run -t upload` writes (bootloader 0x0, partition table 0x8000, boot_app0 0xe000, firmware
-# 0x10000), taken from the build environment rather than repeated here.
+# 0x10000, for full also emoji.bin 0x650000), taken from the build environment rather than
+# repeated here.
 import json
 import os
 import shutil
@@ -47,6 +49,8 @@ def merge_bin(source, target, env):
         part = "firmware.bin" if path == app else PART_NAMES.get(o, os.path.basename(path))
         shutil.copyfile(path, os.path.join(parts_dir, part))
         parts.append({"path": "firmware/%s/%s" % (name, part), "offset": o})
+        if path != app and o not in PART_NAMES:  # data images (emoji.bin) also on their own
+            shutil.copyfile(path, os.path.join(out_dir, "paper_terminal-%s" % part))
     with open(os.path.join(parts_dir, "manifest-parts.json"), "w") as f:
         json.dump(parts, f, indent=2)
         f.write("\n")

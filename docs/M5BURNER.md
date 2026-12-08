@@ -10,7 +10,8 @@ release assets `paper_terminal-full.bin` / `paper_terminal-lite.bin` are.
 > keys, the lock and the other settings live, so every M5Burner flash resets them (the cover and
 > bookmarks, on LittleFS, stay). Say so in the description: M5Burner for the first install; for
 > updates, the web installer (it writes the parts separately) or
-> `esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin`.
+> `esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin 0x650000 paper_terminal-emoji.bin`
+> (the full image also contains the emoji data at 0x650000).
 
 > M5Burner's interface changes between versions and I could not check every screen. Steps marked
 > **(unverified)** describe what to look for rather than exact labels; please correct this file

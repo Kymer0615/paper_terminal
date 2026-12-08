@@ -52,7 +52,8 @@ jobs:
       #   dist/paper_terminal-<variant>.bin      esptool.py merge_bin of bootloader 0x0, partition table
       #                                          0x8000, boot_app0 0xe000, firmware 0x10000 (offset 0)
       #   dist/paper_terminal-<variant>-app.bin  the firmware alone (0x10000, keeps the settings)
-      #   dist/<variant>/                        the four parts + manifest-parts.json (web installer)
+      #   dist/paper_terminal-emoji.bin          (full) the emoji partition's data (0x650000)
+      #   dist/<variant>/                        the parts + manifest-parts.json (web installer)
       # with the images, offsets and flash settings of `pio run -t upload` (it prints the command).
       - name: Merge into one image, and the parts
         run: pio run -e ${{ matrix.variant }} -t mergebin
@@ -61,7 +62,7 @@ jobs:
         run: |
           ls -l dist/
           ls -l dist/${{ matrix.variant }}/
-          (cd dist && sha256sum paper_terminal-${{ matrix.variant }}.bin paper_terminal-${{ matrix.variant }}-app.bin) | tee dist/paper_terminal-${{ matrix.variant }}.sha256
+          (cd dist && sha256sum paper_terminal-${{ matrix.variant }}.bin paper_terminal-${{ matrix.variant }}-app.bin $([ ${{ matrix.variant }} = full ] && echo paper_terminal-emoji.bin)) | tee dist/paper_terminal-${{ matrix.variant }}.sha256
 
       - uses: actions/upload-artifact@v4
         with:
@@ -69,6 +70,7 @@ jobs:
           path: |
             dist/paper_terminal-${{ matrix.variant }}.bin
             dist/paper_terminal-${{ matrix.variant }}-app.bin
+            dist/paper_terminal-emoji.bin
             dist/paper_terminal-${{ matrix.variant }}.sha256
             dist/${{ matrix.variant }}/
           if-no-files-found: error
@@ -91,6 +93,7 @@ jobs:
             dist/paper_terminal-lite.bin
             dist/paper_terminal-full-app.bin
             dist/paper_terminal-lite-app.bin
+            dist/paper_terminal-emoji.bin
             dist/paper_terminal-full.sha256
             dist/paper_terminal-lite.sha256
           generate_release_notes: true

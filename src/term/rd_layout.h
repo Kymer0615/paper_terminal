@@ -110,8 +110,10 @@ class Layout {
  private:
   struct Style {
     int size = 24, pitch = 38, indent = 0;
-    char kind = 0;  // 0 body, M_HEAD, M_PRE, M_QUOTE
+    char kind = 0;  // 0 body, M_HEAD, M_PRE (also tables), M_QUOTE
     bool bold = false;
+    bool shade = false;  // code: a light gray band behind the lines
+    int hang = 0;        // list items: wrapped lines start under the text, after the bullet
   };
   struct Line {
     uint32_t start, end, next;
@@ -129,6 +131,7 @@ class Layout {
   int adv(uint32_t cp, int size, bool bold, bool mono) const;
   bool can_break(uint32_t a, uint32_t b) const;
   bool wide(uint32_t cp) const;
+  int hang_width(uint32_t p, const Style& st) const;
 
   const char* text_ = nullptr;
   uint32_t len_ = 0;

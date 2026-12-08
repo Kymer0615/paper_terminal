@@ -4,6 +4,7 @@
 #
 #   sh tools/fetch_fonts.sh
 #   python3 tools/mkfont.py --all
+#   python3 tools/mkemoji.py          (assets/emoji.bin; also needs HarfBuzz's hb-shape)
 #
 # Every font here may be redistributed (SIL OFL 1.1, or the Bitstream Vera / DejaVu licence).
 # Versions are pinned so the generated font_*.cpp files can be reproduced.
@@ -44,5 +45,13 @@ fetch "$NOTO/NotoSansMath/hinted/ttf/NotoSansMath-Regular.ttf" "$DIR/NotoSansMat
 fetch "$NOTO/NotoSansSymbols2/hinted/ttf/NotoSansSymbols2-Regular.ttf" "$DIR/NotoSansSymbols2-Regular.ttf"
 fetch "$NOTO/NotoSansSymbols/hinted/ttf/NotoSansSymbols-Regular.ttf" "$DIR/NotoSansSymbols-Regular.ttf"
 fetch "https://raw.githubusercontent.com/notofonts/symbols/main/OFL.txt" "$DIR/LICENSE-Noto-OFL.txt"
+
+# tools/mkemoji.py: Noto Emoji 3.002 (google/fonts commit) and Unicode's emoji sequence list.
+GFONTS_COMMIT=b979dba422e445492b0eb9951ac52ee0b4d648c3
+EMOJI_VERSION=15.1
+echo "Noto Emoji (google/fonts @ ${GFONTS_COMMIT%${GFONTS_COMMIT#???????}}), emoji-test.txt $EMOJI_VERSION"
+fetch "https://raw.githubusercontent.com/google/fonts/$GFONTS_COMMIT/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf" "$DIR/NotoEmoji[wght].ttf"
+fetch "https://raw.githubusercontent.com/google/fonts/$GFONTS_COMMIT/ofl/notoemoji/OFL.txt" "$DIR/LICENSE-NotoEmoji-OFL.txt"
+fetch "https://unicode.org/Public/emoji/$EMOJI_VERSION/emoji-test.txt" "$DIR/emoji-test.txt"
 
 echo "done: $DIR"

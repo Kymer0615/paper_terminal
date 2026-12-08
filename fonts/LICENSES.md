@@ -12,6 +12,14 @@ are.
 | DejaVu Sans Mono, DejaVu Sans | 2.37 | <https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37> | Bitstream Vera Fonts licence (© 2003 Bitstream, Inc.) + Arev licence (© 2006 Tavmjong Bah); DejaVu changes public domain | arrows, math, technical, dingbats; letterlike symbols (℃ ※ ‥ …) |
 | Noto Sans Symbols 2, Noto Sans Math, Noto Sans Symbols | notofonts.github.io @ `bfc31af` | <https://github.com/notofonts/notofonts.github.io> | SIL OFL 1.1 (© 2022 The Noto Project Authors) | symbols the fonts above lack (⏩ ⛅ ⚡ ⬛ ⭐ ...) |
 
+`tools/mkemoji.py` makes `assets/emoji.bin` (the reader's emoji, drawn with stb_truetype at run
+time) from these, downloaded by the same script:
+
+| Font / data | Version | Source | Licence |
+|---|---|---|---|
+| Noto Emoji (`NotoEmoji[wght].ttf`, the monochrome emoji font; used as the Regular instance, subsetted, name table removed) | 3.002, google/fonts @ `b979dba` | <https://github.com/google/fonts/tree/main/ofl/notoemoji> | SIL OFL 1.1 (© 2013 Google LLC) |
+| `emoji-test.txt` (which code point sequences are emoji) | Emoji 15.1 | <https://unicode.org/Public/emoji/15.1/> | Unicode License v3 (© 2023 Unicode, Inc.) |
+
 Box drawing, block elements, Powerline separators, braille, the scan lines ⎺⎻⎼⎽, ⎾⎿ and a few
 media symbols (⏴-⏺) are drawn by `mkfont.py` itself (MIT, part of this project).
 
@@ -29,7 +37,7 @@ Notes:
 
 ---
 
-## SIL Open Font License 1.1 (Fira Mono, Noto Sans Symbols / Symbols 2 / Math)
+## SIL Open Font License 1.1 (Fira Mono, Noto Sans Symbols / Symbols 2 / Math, Noto Emoji)
 
 ```
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

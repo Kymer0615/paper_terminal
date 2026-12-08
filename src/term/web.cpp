@@ -258,7 +258,7 @@ void Console::cmd_web(const std::vector<String>& a) {
       rd::web_message(*page, "No network", "wifi not connected (wifi <name> <password> on the console)");
       return page.release();
     }
-    String url = url0;
+    String url = rd::github_raw(url0.c_str()).c_str();
     for (int hop = 0; hop < 4; ++hop) {
       std::unique_ptr<Fetched> f(new (std::nothrow) Fetched);
       if (!f) { say("out of memory"); return nullptr; }
@@ -318,6 +318,7 @@ void Console::cmd_web(const std::vector<String>& a) {
       bool html = type.indexOf("html") >= 0 || (!type.length() && f->body.n && f->body.p[0] == '<') ||
                   (type.indexOf("xml") >= 0 && f->body.n && strstr(f->body.p, "<html"));
       if (html) rd::web_html(f->body, f->type.c_str(), *page);
+      else if (rd::is_markdown(f->url.c_str(), f->type.c_str())) rd::web_markdown(f->body, f->type.c_str(), *page);
       else rd::web_text(f->body, *page);
       if (f->code >= 400) page->title = ("HTTP " + String(f->code) + " - ").c_str() + page->title;
       if (f->truncated) {

@@ -10,6 +10,7 @@
 
 #include "font.h"
 #include "rd_doc.h"
+#include "rd_emoji.h"
 
 extern "C" {
 extern const uint8_t lgfx_efont_cn_16[];
@@ -112,6 +113,16 @@ bool U8g2Face::render(uint32_t cp, uint8_t* box) const {
 
 namespace {
 
+// The next character at p: a code point, or a whole emoji sequence (EMOJI_BASE + its glyph).
+inline uint32_t next_char(const char*& p, const char* e) {
+  uint16_t g;
+  if (size_t n = emoji_at(p, e, &g)) {
+    p += n;
+    return EMOJI_BASE + g;
+  }
+  return utf8_next(p, e);
+}
+
 U8g2Face g_cjk16, g_cjk24, g_cjk24b;
 LatinFont g_latin[2];        // regular, bold (ASCII)
 int g_base_num = 7, g_base_den = 8;  // baseline position in the em box (from efont)
@@ -175,6 +186,12 @@ void render_glyph(uint32_t cp, int size, bool bold, bool wide, bool mono, Glyph&
   g.h = size;
   g.top = 0;
   g.left = 0;
+  if (cp >= EMOJI_BASE) {
+    g.w = g.adv = size;
+    if (emoji_render((uint16_t)(cp - EMOJI_BASE), size, g.cov)) return;
+    cp = 0xFFFD;
+    wide = true;
+  }
   const LatinFont& lf = g_latin[bold ? 1 : 0];
   if (!wide && !mono && lf.glyphs && cp >= lf.first && cp <= lf.last) {
     // Proportional serif, 1-bit at about twice the size: the area filter anti-aliases it.
@@ -358,7 +375,7 @@ void Layout::init_fonts(const LatinFont* regular, const LatinFont* bold) {
 }
 
 bool Layout::wide(uint32_t cp) const {
-  if (is_wide(cp)) return true;
+  if (is_wide(cp) || cp >= EMOJI_BASE) return true;
   // In Chinese text these are full-width (the cell fonts draw them narrow, for terminals).
   return cjk_doc_ && (cp == 0x201C || cp == 0x201D || cp == 0x2018 || cp == 0x2019 || cp == 0x2026 ||
                       cp == 0x2014 || cp == 0x00B7);
@@ -368,7 +385,9 @@ int Layout::adv(uint32_t cp, int size, bool bold, bool mono) const {
   if (wide(cp)) return size;
   if (cp == 0x3000) return size;
   if (is_zero_width(cp)) return 0;
-  if (is_space(cp)) return narrow_adv(' ', size, bold, mono);
+  // A code-font space is one cell wide (the cell font has no space glyph; the efont fallback
+  // would make it a third of an em, which broke the columns of tables and code indentation).
+  if (cp == ' ' || is_space(cp)) return mono ? narrow_adv('0', size, false, true) : narrow_adv(' ', size, bold, false);
   return narrow_adv(cp, size, bold, mono);
 }
 
@@ -420,15 +439,48 @@ Layout::Style Layout::para_style(uint32_t ps, uint32_t* text_start) const {
     st.bold = true;
     st.size = std::min(MAXPX, lvl <= 1 ? body * 3 / 2 : lvl == 2 ? body * 5 / 4 : body);
     p += 2;
-  } else if (m == M_PRE || m == M_QUOTE) {
-    st.kind = m;
+  } else if (m == M_PRE || m == M_TABLE || m == M_QUOTE) {
+    st.kind = m == M_TABLE ? M_PRE : m;
+    st.shade = m == M_PRE;
     if (m == M_QUOTE) st.indent = body * 3 / 2;
-    if (m == M_PRE) st.size = std::max(16, body * 5 / 6);
+    if (st.kind == M_PRE) st.size = std::max(16, body * 5 / 6);
     p += 1;
   }
   st.pitch = st.kind == M_PRE ? st.size * 5 / 4 : st.kind == M_HEAD ? st.size * 3 / 2 : st.size * line_pct_ / 100;
+  if (st.kind == 0 || st.kind == M_QUOTE) st.hang = hang_width(p, st);
   if (text_start) *text_start = p;
   return st;
+}
+
+// The width of a list item's marker ("• ", "12. ", "☐ ", after U+3000 nesting), 0 if the
+// paragraph is not one.
+int Layout::hang_width(uint32_t pos, const Style& st) const {
+  const char* p = text_ + pos;
+  const char* e = text_ + std::min<uint32_t>(len_, pos + 64);
+  int x = 0;
+  bool item = false;
+  while (p < e && *p != '\n') {
+    const char* q = p;
+    uint32_t c = utf8_next(q, e);
+    if (c == 0x3000) { x += st.size; p = q; continue; }
+    if (c == 0x2022 || c == 0x2610 || c == 0x2611) {
+      x += adv(c, st.size, false, false);
+      p = q;
+      item = true;
+    } else if (c >= '0' && c <= '9' && !item) {
+      const char* d = p;
+      int w = 0;
+      while (d < e && *d >= '0' && *d <= '9') w += adv((uint8_t)*d++, st.size, false, false);
+      if (d + 1 >= e || (*d != '.' && *d != ')') || d[1] != ' ') return 0;
+      x += w + adv((uint8_t)*d, st.size, false, false);
+      p = d + 1;
+      item = true;
+    } else {
+      break;
+    }
+    if (p < e && *p == ' ') { x += adv(' ', st.size, false, false); ++p; }
+  }
+  return item && x < (w_ - 2 * margin_x_) / 2 ? x : 0;
 }
 
 // One line from pos: greedy, breaking at spaces and between CJK characters, with closing
@@ -443,7 +495,7 @@ void Layout::line_at(uint32_t pos, const Style& st, bool bold, bool para_start, 
     while (p < e && *p == ' ') ++p;  // a wrapped line does not start with the space it broke at
   ln.start = (uint32_t)(p - t);
   // Chinese paragraphs start two characters in (EPUB/Markdown text loses its CSS text-indent).
-  ln.x0 = 0;
+  ln.x0 = para_start ? 0 : st.hang;
   if (para_start && cjk_doc_ && st.kind == 0 && p < e && *p != ' ' && *p != BOLD_ON) {
     const char* q = p;
     uint32_t c0 = utf8_next(q, e);
@@ -458,7 +510,7 @@ void Layout::line_at(uint32_t pos, const Style& st, bool bold, bool para_start, 
   bool hanging = false;
   while (p < e && *p != '\n') {
     const char* q = p;
-    uint32_t cp = utf8_next(q, e);
+    uint32_t cp = next_char(q, e);
     if (cp == (uint8_t)BOLD_ON || cp == (uint8_t)BOLD_OFF) {
       bold = cp == (uint8_t)BOLD_ON;
       p = q;
@@ -523,7 +575,7 @@ void Layout::draw_line(Surface* s, const Line& ln, const Style& st, int y, Hit* 
   uint32_t prev = 0;
   bool lead = true;
   for (const char* p = text_ + ln.start; p < e;) {
-    uint32_t cp = utf8_next(p, e);
+    uint32_t cp = next_char(p, e);
     if (cp == (uint8_t)BOLD_ON || cp == (uint8_t)BOLD_OFF) continue;
     if (cp == ' ') { if (!lead && prev != ' ') ++spaces; }
     else {
@@ -538,6 +590,15 @@ void Layout::draw_line(Surface* s, const Line& ln, const Style& st, int y, Hit* 
   int slots = by_space ? spaces : gaps;
   if (justify && (slots == 0 || extra > slots * st.size / (by_space ? 1 : 3))) justify = false;
 
+  if (s && st.shade) {  // code: a light gray band, joining the lines of a block
+    int pad = st.size / 3;
+    int x0 = std::max(0, margin_x_ + st.indent - pad), x1 = std::min(s->w, w_ - margin_x_ + pad);
+    for (int yy = std::max(0, y); yy < std::min(s->h, y + st.pitch); ++yy)
+      for (int xx = x0; xx < x1; ++xx) {
+        uint8_t& v = s->px[yy * s->w + xx];
+        if (v > 232) v = 232;
+      }
+  }
   int x = margin_x_ + st.indent + ln.x0;
   int gy = y + (st.pitch - st.size) / 2;
   bool bold = ln.bold_in;
@@ -546,7 +607,7 @@ void Layout::draw_line(Surface* s, const Line& ln, const Style& st, int y, Hit* 
   lead = true;
   for (const char* p = text_ + ln.start; p < e;) {
     const char* at = p;
-    uint32_t cp = utf8_next(p, e);
+    uint32_t cp = next_char(p, e);
     if (cp == (uint8_t)BOLD_ON || cp == (uint8_t)BOLD_OFF) { bold = cp == (uint8_t)BOLD_ON; continue; }
     bool b = bold || st.bold;
     if (justify) {
@@ -614,9 +675,12 @@ uint32_t Layout::page_end(uint32_t start, Surface* draw, Hit* hit) {
         continue;
       }
       para_pos = pos;
+      bool block = st.kind == M_PRE && !first, block_shade = st.shade;  // the paragraph before
       st = para_style(pos, &ts);
       bold = false;
-      int gap = first ? 0 : st.kind == M_HEAD ? st.size : st.kind == M_PRE ? 0 : body * 2 / 5;
+      // Lines of one code block or table follow each other; the block itself is set off.
+      bool same_block = block && st.kind == M_PRE && st.shade == block_shade;
+      int gap = first || same_block ? 0 : st.kind == M_HEAD ? st.size : body * 2 / 5;
       // A heading needs room for itself and a line of what follows.
       int need = gap + st.pitch + (st.kind == M_HEAD ? body * 8 / 5 : 0);
       if (!first && y + need > bottom) return pos;
@@ -741,10 +805,10 @@ int Layout::text_width(const char* s, int size, bool bold) {
   int x = 0;
   const char* e = s + strlen(s);
   while (s < e) {
-    uint32_t cp = utf8_next(s, e);
+    uint32_t cp = next_char(s, e);
     if (cp < 0x20 || is_zero_width(cp)) continue;
     if (is_space(cp)) cp = ' ';
-    x += is_wide(cp) ? size : narrow_adv(cp, size, bold, false);
+    x += is_wide(cp) || cp >= EMOJI_BASE ? size : narrow_adv(cp, size, bold, false);
   }
   return x;
 }
@@ -752,10 +816,10 @@ int Layout::text_width(const char* s, int size, bool bold) {
 int Layout::draw_text(Surface& surf, int x, int y, const char* s, int size, bool bold, uint8_t ink) {
   const char* e = s + strlen(s);
   while (s < e) {
-    uint32_t cp = utf8_next(s, e);
+    uint32_t cp = next_char(s, e);
     if (cp < 0x20 || is_zero_width(cp)) continue;
     if (is_space(cp)) cp = ' ';
-    bool w = is_wide(cp);
+    bool w = is_wide(cp) || cp >= EMOJI_BASE;
     int a = w ? size : narrow_adv(cp, size, bold, false);
     if (cp != ' ') {
       render_glyph(cp, size, bold, w, false, *g_glyph);

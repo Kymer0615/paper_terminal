@@ -1,0 +1,13 @@
+{
+  "name": "stb_truetype",
+  "version": "1.28.0",
+  "description": "stb_truetype.h v1.28 (nothings/stb @ 9f755b6): TrueType parsing and anti-aliased glyph rasterization. Header only; src/term/rd_emoji.cpp compiles the implementation.",
+  "license": "MIT",
+  "homepage": "https://github.com/nothings/stb",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "stb_truetype.h",
+  "build": {
+    "includeDir": "."
+  }
+}

@@ -354,6 +354,51 @@ bool web_text(Buf& raw, WebPage& page) {
   return ok;
 }
 
+bool web_markdown(Buf& raw, const std::string& content_type, WebPage& page) {
+  to_utf8(raw, charset_of(content_type, raw.p, raw.n));
+  Links found;
+  page.doc.limit = 4u << 20;
+  bool ok = md_to_doc(raw.p ? raw.p : "", raw.n, page.doc, &found);
+  page.links.clear();
+  for (int i = 0; i < found.size(); ++i) {
+    const Links::L& l = found.at(i);
+    std::string abs = url_unwrap(url_resolve(page.url, found.href(i)));
+    page.links.add(l.text, l.mark, l.end, abs.data(), abs.size());
+  }
+  toc_from_headings(page.doc.p, (uint32_t)page.doc.n, page.toc);
+  // The title: the first heading, else the file name.
+  if (page.toc.size()) page.title = page.toc.title(0);
+  if (page.title.empty()) {
+    size_t sl = page.url.find_last_of('/');
+    page.title = sl == npos ? page.url : page.url.substr(sl + 1);
+  }
+  if (!page.doc.n) web_message(page, page.title, "(empty)");
+  return ok;
+}
+
+bool is_markdown(const std::string& url, const std::string& content_type) {
+  std::string t = lower(content_type);
+  if (t.find("markdown") != npos) return true;
+  if (!t.empty() && t.compare(0, 10, "text/plain") != 0) return false;
+  std::string path = url.substr(0, url.find_first_of("?#"));
+  std::string l = lower(path);
+  auto ends = [&](const char* x) { size_t n = strlen(x); return l.size() > n && l.compare(l.size() - n, n, x) == 0; };
+  return ends(".md") || ends(".markdown");
+}
+
+std::string github_raw(const std::string& url) {
+  static const char kBlob[] = "https://github.com/";
+  if (url.compare(0, sizeof(kBlob) - 1, kBlob) != 0 || !is_markdown(url, "")) return url;
+  // github.com/<owner>/<repo>/blob/<ref>/<path> -> raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>
+  size_t o = sizeof(kBlob) - 1;
+  size_t s1 = url.find('/', o);
+  size_t s2 = s1 == npos ? npos : url.find('/', s1 + 1);
+  if (s2 == npos || url.compare(s2, 6, "/blob/") != 0) return url;
+  std::string rest = url.substr(s2 + 6);
+  rest = rest.substr(0, rest.find('#'));
+  return "https://raw.githubusercontent.com/" + url.substr(o, s2 - o) + "/" + rest;
+}
+
 void web_message(WebPage& page, const std::string& title, const std::string& detail) {
   page.doc.clear();
   page.toc.clear();

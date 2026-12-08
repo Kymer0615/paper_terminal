@@ -11,12 +11,13 @@ Manifests:
 
 | File | Points at |
 |---|---|
-| `manifest-full.json` | `firmware/full/{bootloader,partitions,boot_app0,firmware}.bin` |
+| `manifest-full.json` | `firmware/full/{bootloader,partitions,boot_app0,firmware,emoji}.bin` |
 | `manifest-lite.json` | `firmware/lite/{bootloader,partitions,boot_app0,firmware}.bin` |
 
 Each manifest has one build, `"chipFamily": "ESP32-S3"`, with four parts: bootloader at 0x0,
 partition table at 0x8000, boot_app0 at 0xe000 and the app at 0x10000, the same images and offsets
-as `pio run -t upload`. They are written separately, not as the merged image, because the merged
+as `pio run -t upload`; `full` has a fifth, the emoji data at 0x650000 (its own partition in
+`partitions_full.csv`). They are written separately, not as the merged image, because the merged
 image fills the gap between the partition table and boot_app0 with 0xFF, and that gap is the NVS
 partition (0x9000-0xdfff) holding WiFi, the device key, saved hosts and the other settings: an
 update would clear them. `pio run -e <env> -t mergebin` (`tools/merge_bin.py`) writes the parts to

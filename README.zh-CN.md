@@ -67,7 +67,7 @@ pt> view                         ← 书架界面：点一本就开始读
 
 | 版本 | 内容 | 大小（app） |
 |---|---|---|
-| `full`（推荐） | 全部功能，5 种字号 | 约 5.8 MB |
+| `full`（推荐） | 全部功能，5 种字号；阅读器支持 emoji（数据 0.86 MB，放在单独的分区） | 约 5.8 MB |
 | `lite` | SSH 终端 + 触摸键盘 + Sixel + 剪贴板 + 命令历史（仅内存），12×24 / 16×32 两种字号 | 约 4.4 MB |
 
 1. **网页刷机**：用桌面版 Chrome 或 Edge 打开 <https://kymer0615.github.io/paper_terminal/>，USB-C 连接 PaperS3，点“安装”。它把 bootloader、分区表和程序分开写入，所以升级时（不勾选 erase）设置会保留。说明见 [`docs/README.md`](docs/README.md)（英文）。
@@ -76,10 +76,11 @@ pt> view                         ← 书架界面：点一本就开始读
      ```sh
      esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
      ```
-   * 升级：`paper_terminal-full-app.bin`，只有程序本身，写到 0x10000（设置保留）：
+   * 升级：`paper_terminal-full-app.bin`，只有程序本身，写到 0x10000（设置保留）；`full` 再加上 emoji 数据 `paper_terminal-emoji.bin`，写到 0x650000：
      ```sh
-     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin
+     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin 0x650000 paper_terminal-emoji.bin
      ```
+     emoji 数据要放在 `emoji` 分区里，这个分区是随新分区表加入的（见[更新日志](CHANGELOG.md)）。在那之前装的设备，用网页刷机装一次（设置保留）或者写一次单个镜像，就有了新分区表；在那之前只写程序镜像也能正常用，只是 emoji 显示成方框。`status` 会显示 emoji 数据在不在。
    也可以用 M5Burner（如果已经上架，见 [`docs/M5BURNER.md`](docs/M5BURNER.md)，英文）。它写的是单个镜像，每次都会清掉设置：首次安装可以用它，升级请用网页刷机或上面的程序镜像。
 3. **从源码编译**：见[从源码编译](#从源码编译)，`pio run -e full -t upload`。
 
@@ -272,7 +273,8 @@ date               当前日期、时间和时区
   - `view 三体.txt`：先找当前目录，再找 `/books/三体.txt`、`/三体.txt`。
   - `view myserver:~/Books/`：列出主机 `myserver`（`host add` 保存的名字，跳板机照常生效）上的目录；`view myserver:~/Books/a.epub` 打开。
 - txt 可以是 UTF-8、带 BOM 的 UTF-16 或 GBK/GB18030（自动识别）。“第一章……”“第三回……”这样的行当作章节标题，另起一页；Project Gutenberg 那种硬换行的英文会重新排版。
-- Markdown 的标题、粗体、列表、引用、代码块会排出来，其余标记去掉。EPUB 按 spine 顺序读，保留段落和标题，图片跳过。
+- Markdown：标题、粗体、列表（包括任务列表）、引用（也包括 GitHub 的 `> [!NOTE]` 提示框）、代码块和行内代码、脚注、表格都会排出来；链接显示文字；开头的 front matter（`---` 包起来的 YAML）、HTML 注释和图片（包括徽章）不显示。竖屏放得下的表格用等宽字体按列对齐，太宽的表格每行变成一段（`• 第一格 — 表头: 内容 · ...`）。EPUB 按 spine 顺序读，保留段落和标题，图片跳过。
+- Emoji（`full`）：用 Noto Emoji 的黑白线稿按正文字号画出来，阅读器能显示的格式都支持（txt、md、epub、HTML、网页、书名）。组合 emoji 和手机上一样拼起来：👨‍💻、🏳️‍🌈、国旗（画成带国家代码的小旗）、键帽 1️⃣；肤色统一画成默认肤色。默认按文字显示的符号（© ↔ ☺ ♥）后面跟了 U+FE0F 才画成 emoji。数据放在单独的 flash 分区里，没有这份数据时 emoji 显示成方框。
 - 字体：中文用 efont，英文用 FreeSerif（比例字体）。字号 16–44 像素共 12 档；断行遵守中文标点规则，两端对齐，中文段首空两格。
 - CBZ：JPEG/PNG/WebP 页按文件名的自然顺序（`p2` 在 `p10` 前），缩放到全屏，做色调映射后抖动到 16 级灰：全局对比度拉伸和局部对比度（以约 128 px 的块做 CLAHE）各占一半，暗部和亮天空的细节保留下来，白纸仍是白的。普通图片、PDF 页、网页图片和关机封面也一样。远程 CBZ 用主机上的 `unzip -p` 一页一页取（没有 unzip 就整个下载，限 6 MB）。不支持渐进式 JPEG。WebP 支持有损和无损，透明部分显示为白色；不支持动画 WebP。
 - PDF：主机上要有 poppler（`pdfinfo`、`pdftoppm`；Debian 的 `poppler-utils`，macOS 的 `brew install poppler`）。每页由主机按屏幕尺寸渲染成灰度 PNG 再传过来，看当前页时后台预取下一页。
@@ -322,6 +324,7 @@ date               当前日期、时间和时区
 - 网页转成纯文字，用阅读器显示：翻页、字号、目录、进度条都和看书一样。保留标题、段落、列表、引用、预格式文本；表格每行一段；有 alt 的图片显示成 `[img: 说明]`。
 - 链接文字后面加编号，例如 `电子纸[12]`。跟随链接：输入编号再按回车（或先按 `f`），点一下编号 `[12]`，或者菜单里的 “Links” 列表。
 - 编码：UTF-8；GBK/GB2312/GB18030、ISO-8859-1/Windows-1252 自动转换。
+- Markdown（地址以 `.md` 结尾，或者 `text/markdown` 页面）按 `.md` 书的方式显示，链接带编号；github.com 上的文件页面（`.../blob/<分支>/README.md`）会改从 raw.githubusercontent.com 取原文件，README 读起来更清楚。
 - 纯文本按 txt 显示；JPEG/PNG/WebP 全屏显示；EPUB/PDF/CBZ/ZIP 会问要不要存到 microSD 卡的当前目录，之后用 `view` 打开。
 - 不校验证书（设备上没有 CA 证书），最多跟随 8 次重定向，每页最多读 2 MB。加载时按 `q`、Esc、Ctrl-C 或点屏幕停止。前进/后退历史最多 40 页。
 - 不支持：JavaScript、Cookie 和登录、表单提交（搜索除外）、页面里的图片。
@@ -405,7 +408,7 @@ pio run -e full -t mergebin        # dist/paper_terminal-full.bin：单个镜像
 pio device monitor                 # USB 串口（日志、控制台镜像）
 ```
 
-版本锁定：espressif32 6.9.0（Arduino-ESP32 2.0.x），M5Unified 0.2.29，M5GFX 0.3.0，LibSSH-ESP32 5.10.0。分区表 `default_16MB.csv`（app 6.25 MB ×2，spiffs 3.4 MB）。
+版本锁定：espressif32 6.9.0（Arduino-ESP32 2.0.x），M5Unified 0.2.29，M5GFX 0.3.0，LibSSH-ESP32 5.10.0。分区表：`full` 用 `partitions_full.csv`（0x10000 处 app 6.25 MB，0x650000 处 `emoji` 数据 2 MB，spiffs 3.4 MB；固件没有 OTA 升级，所以去掉了第二个 app 分区）；`lite` 仍用 Arduino 的 `default_16MB.csv`（app 6.25 MB ×2，spiffs 3.4 MB）。两张表里 NVS、spiffs、coredump 的位置相同，换表不会丢设置。`pio run -e full -t upload` 会顺带把 `assets/emoji.bin` 写进 emoji 分区（`tools/emoji_image.py`）。
 
 ### 功能开关
 
@@ -467,6 +470,8 @@ pip install -r tools/requirements.txt
 sh tools/fetch_fonts.sh                # 下载字体到 fonts/（不提交）
 python3 tools/mkfont.py --all --preview /tmp/preview.png
 ```
+
+`assets/emoji.bin`（emoji 分区的数据）也是生成好提交的；`python3 tools/mkemoji.py` 会用 `fetch_fonts.sh` 下载的 Noto Emoji 字体和 Unicode 的 `emoji-test.txt` 重新生成它（还需要 HarfBuzz 的 `hb-shape`，例如 `brew install harfbuzz` 或 `apt install libharfbuzz-bin`）。
 
 字体来源和许可证见 [`fonts/LICENSES.md`](fonts/LICENSES.md)（英文）：Fira Mono（Nerd Fonts 版）、DejaVu Sans Mono / DejaVu Sans、Noto Sans Symbols / Symbols 2 / Math，都可以自由再发布。`rd_gbk.cpp`（GBK 码表）由 `tools/mkgbk.py` 生成。
 

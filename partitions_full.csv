@@ -1,0 +1,11 @@
+# The full build's flash layout. The same as Arduino's default_16MB.csv up to app0, and spiffs and
+# coredump stay where they were (so NVS settings and the LittleFS cover survive the change), but
+# the second app slot is gone: the firmware has no OTA updates. In its place, the "emoji" data
+# partition holds assets/emoji.bin (tools/mkemoji.py), which the reader draws emoji from.
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x5000,
+otadata,  data, ota,      0xe000,   0x2000,
+app0,     app,  ota_0,    0x10000,  0x640000,
+emoji,    data, 0x40,     0x650000, 0x200000,
+spiffs,   data, spiffs,   0xc90000, 0x360000,
+coredump, data, coredump, 0xff0000, 0x10000,

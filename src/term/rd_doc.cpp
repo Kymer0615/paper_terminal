@@ -2,6 +2,7 @@
 #if PT_VIEW
 
 #include "rd_doc.h"
+#include "rd_emoji.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -73,7 +74,7 @@ struct Para {
     content = out.n;
     open = true;
     space = false;
-    pre = marker == M_PRE;
+    pre = marker == M_PRE || marker == M_TABLE;
     prev = 0;
   }
   void end() {
@@ -95,7 +96,7 @@ struct Para {
     if (open && prev) space = true;
   }
   void cp(uint32_t c) {
-    if (is_zero_width(c)) return;
+    if (is_zero_width(c) && !emoji_part(c)) return;  // emoji_part: the layout joins emoji sequences
     if (is_space(c)) c = ' ';
     if (!open) begin();
     if (c == ' ' || c == '\t') {
@@ -117,6 +118,10 @@ struct Para {
   }
   void mark(char m) {  // inline marker (bold)
     if (!open) begin();
+    if (m == BOLD_ON && space && !(join_cjk && is_wide(prev))) {  // "a **b**": the space stays outside
+      space = false;
+      put_cp(' ');
+    }
     out.put(m);
   }
   void special(char m) {  // rule / page break paragraph
@@ -387,13 +392,155 @@ bool contains(const char* p, size_t n, const char* lit) {
   return false;
 }
 
+const char* find(const char* p, const char* e, const char* lit) {
+  size_t k = strlen(lit);
+  for (; p + k <= e; ++p)
+    if (memcmp(p, lit, k) == 0) return p;
+  return nullptr;
+}
+
+const char* line_end(const char* p, const char* e) {
+  const char* nl = (const char*)memchr(p, '\n', e - p);
+  return nl ? nl : e;
+}
+
+bool blank(const char* p, const char* e) {
+  for (; p < e; ++p)
+    if (*p != ' ' && *p != '\t' && *p != '\r') return false;
+  return true;
+}
+
+// Link reference definitions ("[label]: url"); labels compared case-insensitively.
+struct MdRefs {
+  std::vector<std::pair<std::string, std::string>> v;
+  static std::string key(const char* p, const char* e) {
+    std::string k;
+    bool sp = false;
+    for (; p < e; ++p) {
+      if (*p == ' ' || *p == '\t' || *p == '\n') { sp = !k.empty(); continue; }
+      if (sp) k += ' ';
+      sp = false;
+      k += (char)tolower((uint8_t)*p);
+    }
+    return k;
+  }
+  const std::string* find(const char* p, const char* e) const {
+    if (v.empty()) return nullptr;
+    std::string k = key(p, e);
+    for (const auto& r : v)
+      if (r.first == k) return &r.second;
+    return nullptr;
+  }
+};
+
+struct MdLinks {
+  Links* links;  // web pages: a "[n]" marker after each link, which can be followed
+  const MdRefs* refs;
+};
+
+// At a backtick: the end of the code span it opens (past the closing run of as many backticks).
+const char* code_span_end(const char* p, const char* e) {
+  const char* q = p;
+  while (q < e && *q == '`') ++q;
+  size_t n = q - p;
+  while (q < e) {
+    if (*q != '`') { ++q; continue; }
+    const char* r = q;
+    while (r < e && *r == '`') ++r;
+    if ((size_t)(r - q) == n) return r;
+    q = r;
+  }
+  return nullptr;
+}
+
+// At '[': the ']' that closes it (nested brackets, escapes and code spans skipped).
+const char* close_bracket(const char* p, const char* e) {
+  int depth = 0;
+  for (const char* q = p; q < e; ++q) {
+    if (*q == '\\') { ++q; continue; }
+    if (*q == '`') {
+      if (const char* c = code_span_end(q, e)) { q = c - 1; continue; }
+    }
+    if (*q == '[') ++depth;
+    else if (*q == ']' && --depth == 0) return q;
+  }
+  return nullptr;
+}
+
+// At the '(' of "](": the destination (ds..de) and the ')' that ends the link.
+bool link_dest(const char* p, const char* e, const char*& ds, const char*& de, const char*& close) {
+  const char* q = p + 1;
+  while (q < e && *q == ' ') ++q;
+  if (q < e && *q == '<') {
+    ds = q + 1;
+    de = (const char*)memchr(ds, '>', e - ds);
+    if (!de) return false;
+    q = de + 1;
+  } else {
+    ds = q;
+    int depth = 0;
+    while (q < e && *q != ' ') {
+      if (*q == '\\' && q + 1 < e) { q += 2; continue; }
+      if (*q == '(') ++depth;
+      else if (*q == ')' && depth-- == 0) break;
+      ++q;
+    }
+    de = q;
+  }
+  while (q < e && *q != ')') {  // a title: "..." or '...'
+    if (*q == '"' || *q == '\'') {
+      const char* t = (const char*)memchr(q + 1, *q, e - q - 1);
+      if (!t) return false;
+      q = t + 1;
+      continue;
+    }
+    ++q;
+  }
+  if (q >= e) return false;
+  close = q;
+  return true;
+}
+
+// The "[n]" marker after a link's text, as web pages have it.
+void link_mark(Para& w, Links* links, uint32_t text, const char* href, size_t n) {
+  if (w.out.n <= text || !n || links->size() >= 4000) return;
+  static const char* const kNoGo[] = {"javascript:", "mailto:", "tel:", "data:", "#", nullptr};
+  for (int i = 0; kNoGo[i]; ++i)
+    if (n >= strlen(kNoGo[i]) && strncasecmp(href, kNoGo[i], strlen(kNoGo[i])) == 0) return;
+  char num[16];
+  snprintf(num, sizeof(num), "[%d]", links->size() + 1);
+  bool space = w.space;
+  w.space = false;
+  w.cp('[');
+  uint32_t mark = (uint32_t)w.out.n - 1;
+  for (const char* q = num + 1; *q; ++q) w.cp((uint8_t)*q);
+  w.space = space;
+  links->add(text, mark, (uint32_t)w.out.n, href, n);
+}
+
 // Inline Markdown of one paragraph: emphasis markers, code spans, links and images, HTML tags.
-void md_inline(const char* p, const char* e, Para& w) {
+void md_inline(const char* p, const char* e, Para& w, const MdLinks& L) {
   bool bold = false;
   uint32_t prev = ' ';
   while (p < e) {
     char c = *p;
     if (c == '\\' && p + 1 < e && ispunct((uint8_t)p[1])) { w.cp((uint8_t)p[1]); p += 2; prev = 'a'; continue; }
+    if (c == '`') {  // code span: its text as it is
+      const char* end = code_span_end(p, e);
+      if (!end) {
+        while (p < e && *p == '`') ++p;
+        continue;
+      }
+      const char* a = p;
+      while (*a == '`') ++a;
+      const char* b = end - (a - p);
+      while (a < b && *a == ' ') ++a;
+      while (b > a && b[-1] == ' ') --b;
+      while (a < b) w.cp(utf8_next(a, b));
+      p = end;
+      prev = 'a';
+      continue;
+    }
     if ((c == '*' || c == '_') && p + 1 < e && p[1] == c) {
       w.mark(bold ? BOLD_OFF : BOLD_ON);
       bold = !bold;
@@ -409,20 +556,49 @@ void md_inline(const char* p, const char* e, Para& w) {
       bool close_ = prev != ' ' && !is_alnum_cp(next);
       if (open_ || close_) { ++p; continue; }
     }
-    if (c == '`') { ++p; continue; }
-    if (c == '!' && p + 1 < e && p[1] == '[') {  // image: dropped
-      const char* close = (const char*)memchr(p, ']', e - p);
-      if (close && close + 1 < e && close[1] == '(') {
-        const char* paren = (const char*)memchr(close, ')', e - close);
-        if (paren) { p = paren + 1; continue; }
+    if (c == '~' && p + 1 < e && p[1] == '~') {  // strikethrough: there is no such font
+      while (p < e && *p == '~') ++p;
+      continue;
+    }
+    if (c == '!' && p + 1 < e && p[1] == '[') {  // image: dropped (badges, screenshots)
+      const char* close = close_bracket(p + 1, e);
+      const char *ds, *de, *end;
+      if (close && close + 1 < e && close[1] == '(' && link_dest(close + 1, e, ds, de, end)) { p = end + 1; continue; }
+      if (close && close + 1 < e && close[1] == '[') {
+        if (const char* r = (const char*)memchr(close + 1, ']', e - close - 1)) { p = r + 1; continue; }
       }
     }
-    if (c == '[') {  // [text](url) / [text][ref] -> text
+    if (c == '[' && p + 1 < e && p[1] == '^') {  // footnote reference: "[^1]" -> "[1]"
       const char* close = (const char*)memchr(p, ']', e - p);
-      if (close && close + 1 < e && (close[1] == '(' || close[1] == '[')) {
-        const char* end = (const char*)memchr(close + 2, close[1] == '(' ? ')' : ']', e - close - 2);
+      if (close && close - p < 40) {
+        w.cp('[');
+        for (const char* r = p + 2; r < close;) w.cp(utf8_next(r, close));
+        w.cp(']');
+        p = close + 1;
+        prev = 'a';
+        continue;
+      }
+    }
+    if (c == '[') {  // [text](url), [text][ref], [text][], [ref] -> text
+      if (const char* close = close_bracket(p, e)) {
+        const char *ds, *de, *end = nullptr;
+        const std::string* ref = nullptr;
+        std::string href;
+        if (close + 1 < e && close[1] == '(' && link_dest(close + 1, e, ds, de, end)) {
+          href.assign(ds, de);
+        } else if (close + 1 < e && close[1] == '[') {
+          if (const char* r = (const char*)memchr(close + 2, ']', e - close - 2)) {
+            end = r;
+            ref = L.refs->find(r == close + 2 ? p + 1 : close + 2, r == close + 2 ? close : r);
+          }
+        } else if ((ref = L.refs->find(p + 1, close)) != nullptr) {
+          end = close;
+        }
+        if (ref) href = *ref;
         if (end) {
-          md_inline(p + 1, close, w);
+          uint32_t start = (uint32_t)w.out.n;
+          md_inline(p + 1, close, w, MdLinks{nullptr, L.refs});
+          if (L.links) link_mark(w, L.links, start, href.data(), href.size());
           p = end + 1;
           prev = 'a';
           continue;
@@ -430,11 +606,18 @@ void md_inline(const char* p, const char* e, Para& w) {
       }
     }
     if (c == '<') {  // inline HTML / autolinks: drop the tag
+      if (starts_with(p, e, "<!--")) {
+        const char* end = find(p + 4, e, "-->");
+        p = end ? end + 3 : e;
+        continue;
+      }
       const char* gt = (const char*)memchr(p, '>', e - p);
       if (gt && gt - p < 200 && p + 1 < e && (isalpha((uint8_t)p[1]) || p[1] == '/' || p[1] == '!')) {
         if (starts_with(p, e, "<br")) w.ws();
         if (memchr(p, ':', gt - p) && !memchr(p, ' ', gt - p)) {  // <https://...>: keep the address
+          uint32_t start = (uint32_t)w.out.n;
           for (const char* q = p + 1; q < gt;) w.cp(utf8_next(q, gt));
+          if (L.links) link_mark(w, L.links, start, p + 1, gt - p - 1);
         }
         p = gt + 1;
         continue;
@@ -470,11 +653,242 @@ bool all_of(const char* p, const char* e, char c) {
   return true;
 }
 
+// YAML ("---" ... "---" or "...") or TOML ("+++" ... "+++") front matter at the top of a note.
+const char* skip_front_matter(const char* s, const char* e) {
+  auto is = [](const char* a, const char* b, const char* lit) {
+    while (b > a && (b[-1] == '\r' || b[-1] == ' ' || b[-1] == '\t')) --b;
+    return (size_t)(b - a) == strlen(lit) && memcmp(a, lit, b - a) == 0;
+  };
+  const char* q = line_end(s, e);
+  bool yaml = is(s, q, "---"), toml = is(s, q, "+++");
+  if (!yaml && !toml) return s;
+  bool first = true;
+  for (const char* p = q + 1; p < e && p - s < 65536;) {
+    q = line_end(p, e);
+    if (is(p, q, yaml ? "---" : "+++") || (yaml && is(p, q, "..."))) return q < e ? q + 1 : e;
+    if (first && !blank(p, q)) {  // must look like "key: value" (or "key = value"), else it is a rule
+      first = false;
+      const char* k = p;
+      while (k < q && (isalnum((uint8_t)*k) || *k == '_' || *k == '-')) ++k;
+      while (k < q && *k == ' ') ++k;
+      if (k == p || k >= q || *k != (yaml ? ':' : '=')) return s;
+    }
+    p = q + 1;
+  }
+  return s;
+}
+
+void collect_refs(const char* s, const char* e, MdRefs& refs) {
+  for (const char* p = s; p < e && refs.v.size() < 2000;) {
+    const char* q = line_end(p, e);
+    const char* ls0 = p;
+    const char* ls = p;
+    p = q + 1;
+    while (ls < q && *ls == ' ' && ls - ls0 < 3) ++ls;
+    if (ls >= q || *ls != '[' || (ls + 1 < q && ls[1] == '^')) continue;
+    const char* close = (const char*)memchr(ls, ']', q - ls);
+    if (!close || close + 1 >= q || close[1] != ':') continue;
+    const char* u = close + 2;
+    while (u < q && *u == ' ') ++u;
+    const char* ue = u;
+    if (u < q && *u == '<') {
+      ++u;
+      ue = (const char*)memchr(u, '>', q - u);
+      if (!ue) continue;
+    } else {
+      while (ue < q && *ue != ' ' && *ue != '\r') ++ue;
+    }
+    if (ue > u) refs.v.push_back({MdRefs::key(ls + 1, close), std::string(u, ue)});
+  }
+}
+
+// Tables -------------------------------------------------------------------
+
+struct Cell {
+  const char* p;
+  const char* e;
+};
+
+// Cells of a table row: split at '|' outside code spans and escapes, without the outer pipes.
+void table_cells(const char* p, const char* e, std::vector<Cell>& cells) {
+  cells.clear();
+  while (p < e && (*p == ' ' || *p == '\t')) ++p;
+  while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) --e;
+  if (p < e && *p == '|') ++p;
+  if (e > p && e[-1] == '|' && !(e - 1 > p && e[-2] == '\\')) --e;
+  const char* c = p;
+  for (const char* q = p; q < e; ++q) {
+    if (*q == '\\' && q + 1 < e) { ++q; continue; }
+    if (*q == '`') {
+      if (const char* end = code_span_end(q, e)) { q = end - 1; continue; }
+    }
+    if (*q == '|') { cells.push_back({c, q}); c = q + 1; }
+  }
+  cells.push_back({c, e});
+  for (auto& s : cells) {
+    while (s.p < s.e && (*s.p == ' ' || *s.p == '\t')) ++s.p;
+    while (s.e > s.p && (s.e[-1] == ' ' || s.e[-1] == '\t')) --s.e;
+  }
+}
+
+// The delimiter row under a table's header: "|:---|--:|".
+bool table_delim(const char* p, const char* e) {
+  bool dash = false, pipe = false;
+  for (; p < e; ++p) {
+    if (*p == '-') dash = true;
+    else if (*p == '|') pipe = true;
+    else if (*p != ':' && *p != ' ' && *p != '\t' && *p != '\r') return false;
+  }
+  return dash && pipe;
+}
+
+// Columns a cell takes in the code font: CJK two, everything else one.
+int text_cols(const std::string& s) {
+  int n = 0;
+  const char* p = s.data();
+  const char* e = p + s.size();
+  while (p < e) {
+    if (*p == BOLD_ON || *p == BOLD_OFF) { ++p; continue; }
+    uint16_t g;
+    if (size_t k = emoji_at(p, e, &g)) {  // drawn one em wide, like CJK
+      n += 2;
+      p += k;
+      continue;
+    }
+    uint32_t c = utf8_next(p, e);
+    if (!is_zero_width(c) && !emoji_part(c)) n += is_wide(c) ? 2 : 1;
+  }
+  return n;
+}
+
+void put_text(Para& w, const std::string& s, bool marks) {
+  const char* p = s.data();
+  const char* e = p + s.size();
+  while (p < e) {
+    if (*p == BOLD_ON || *p == BOLD_OFF) {
+      if (marks) w.mark(*p);
+      ++p;
+      continue;
+    }
+    w.cp(utf8_next(p, e));
+  }
+}
+
+// A table that fits a portrait page in the code font is drawn with aligned columns under a bold
+// header; a wider one becomes one paragraph per row: "• first cell — Header: cell · ...".
+constexpr int kTableCols = 40;
+
+void md_table(Para& w, const std::vector<Cell>& rows, const char* delim, const char* delim_e, const MdLinks& L) {
+  std::vector<Cell> cells;
+  table_cells(delim, delim_e, cells);
+  std::vector<char> align;  // 'l', 'r', 'c'
+  for (const Cell& c : cells) {
+    bool left = c.e > c.p && *c.p == ':', right = c.e > c.p && c.e[-1] == ':';
+    align.push_back(left && right ? 'c' : right ? 'r' : 'l');
+  }
+  std::vector<std::vector<std::string>> text;
+  size_t ncols = 0;
+  for (const Cell& r : rows) {
+    table_cells(r.p, r.e, cells);
+    text.emplace_back();
+    for (size_t i = 0; i < cells.size() && i < 24; ++i) {
+      Buf b;
+      Para cw(b);
+      cw.begin();
+      md_inline(cells[i].p, cells[i].e, cw, MdLinks{nullptr, L.refs});
+      cw.end();
+      std::string s(b.p ? b.p : "", b.n);
+      if (!s.empty() && s.back() == '\n') s.pop_back();
+      text.back().push_back(s);
+    }
+    ncols = std::max(ncols, text.back().size());
+  }
+  if (!ncols) return;
+  for (auto& r : text) r.resize(ncols);
+  align.resize(ncols, 'l');
+  std::vector<int> width(ncols, 1);
+  for (const auto& r : text)
+    for (size_t i = 0; i < ncols; ++i) width[i] = std::max(width[i], text_cols(r[i]));
+  bool head = false;
+  for (const auto& s : text[0]) head |= !s.empty();
+  int total = 2 * (int)(ncols - 1);
+  for (int x : width) total += x;
+  auto pad = [&](int n) {
+    while (n-- > 0) w.cp(' ');
+  };
+  if (total <= kTableCols) {
+    for (size_t r = head ? 0 : 1; r < text.size(); ++r) {
+      w.begin(M_TABLE);
+      if (r == 0) w.mark(BOLD_ON);
+      for (size_t i = 0; i < ncols; ++i) {
+        const std::string& s = text[r][i];
+        int room = width[i] - text_cols(s);
+        int before = align[i] == 'r' ? room : align[i] == 'c' ? room / 2 : 0;
+        if (i) pad(2);
+        pad(before);
+        put_text(w, s, r != 0);
+        if (i + 1 < ncols) pad(room - before);
+      }
+      if (r == 0) {
+        w.mark(BOLD_OFF);
+        w.begin(M_TABLE);  // a rule under the header: box drawing joins up in the code font
+        for (size_t i = 0; i < ncols; ++i) {
+          if (i) pad(2);
+          for (int k = 0; k < width[i]; ++k) w.cp(0x2500);
+        }
+      }
+    }
+    w.end();
+    return;
+  }
+  for (size_t r = 1; r < text.size(); ++r) {
+    w.begin();
+    w.cp(0x2022);
+    w.cp(' ');
+    int last = -1;  // the cell written before
+    for (size_t i = 0; i < ncols; ++i) {
+      const std::string& s = text[r][i];
+      if (s.empty()) continue;
+      if (last >= 0) {
+        w.cp(' ');
+        w.cp(last == 0 ? 0x2014 : 0xB7);
+        w.cp(' ');
+      }
+      if (i == 0) {
+        w.mark(BOLD_ON);
+        put_text(w, s, false);
+        w.mark(BOLD_OFF);
+      } else {
+        if (!text[0][i].empty()) {
+          put_text(w, text[0][i], false);
+          w.cp(':');
+          w.cp(' ');
+        }
+        put_text(w, s, true);
+      }
+      last = (int)i;
+    }
+    w.end();
+  }
+  if (text.size() == 1) {  // a header and nothing else
+    w.begin();
+    for (size_t i = 0; i < ncols; ++i) {
+      if (i) { w.cp(' '); w.cp(0xB7); w.cp(' '); }
+      put_text(w, text[0][i], true);
+    }
+    w.end();
+  }
+}
+
 }  // namespace
 
-bool md_to_doc(const char* s, size_t n, Buf& out) {
+bool md_to_doc(const char* s, size_t n, Buf& out, Links* links) {
   const char* e = s + n;
   if (n >= 3 && memcmp(s, "\xEF\xBB\xBF", 3) == 0) s += 3;
+  s = skip_front_matter(s, e);
+  MdRefs refs;
+  collect_refs(s, e, refs);
+  const MdLinks L{links, &refs};
   out.reserve(n + n / 8);
   Para w(out);
   // Lines of the paragraph being collected (joined with spaces before inline processing).
@@ -484,13 +898,13 @@ bool md_to_doc(const char* s, size_t n, Buf& out) {
   auto flush = [&](char marker, char level) {
     if (!para.n) return;
     w.begin(marker, level);
-    md_inline(para.p, para.p + para.n, w);
+    md_inline(para.p, para.p + para.n, w, L);
     w.end();
     para.n = 0;
   };
+  std::vector<Cell> rows;
   for (const char* p = s; p < e;) {
-    const char* nl = (const char*)memchr(p, '\n', e - p);
-    if (!nl) nl = e;
+    const char* nl = line_end(p, e);
     const char* q = nl;
     if (q > p && q[-1] == '\r') --q;
     const char* ls = p;
@@ -514,6 +928,14 @@ bool md_to_doc(const char* s, size_t n, Buf& out) {
       para_marker = 0;
       continue;
     }
+    if (starts_with(ls, q, "<!--")) {  // HTML comment, also over several lines
+      if (const char* end = find(ls, e, "-->")) {
+        flush(para_marker, 0);
+        const char* r = line_end(end, e);
+        p = r < e ? r + 1 : e;
+        continue;
+      }
+    }
     if (indent >= 4 && !para.n) {  // indented code block
       w.begin(M_PRE);
       for (const char* r = ls; r < q;) w.cp(utf8_next(r, q));
@@ -536,30 +958,74 @@ bool md_to_doc(const char* s, size_t n, Buf& out) {
     if (para.n && all_of(ls, q, '=')) { flush(M_HEAD, '1'); continue; }  // setext headings
     if (para.n && all_of(ls, q, '-') && para_marker == 0) { flush(M_HEAD, '2'); continue; }
     if (is_rule(ls, q)) { flush(para_marker, 0); w.special(M_RULE); continue; }
-    if (*ls == '[') {  // link reference definition: "[x]: url"
+    if (*ls == '[') {
       const char* close = (const char*)memchr(ls, ']', q - ls);
-      if (close && close + 1 < q && close[1] == ':') continue;
+      if (close && close + 1 < q && close[1] == ':') {
+        if (ls + 1 < close && ls[1] == '^') {  // footnote: "[^1]: text" -> "[1] text"
+          flush(para_marker, 0);
+          para_marker = 0;
+          para.put('[');
+          para.put(ls + 2, close - ls - 2);
+          para.put("] ");
+          const char* t = close + 2;
+          while (t < q && *t == ' ') ++t;
+          para.put(t, q - t);
+        }
+        continue;  // link reference definition (collected beforehand)
+      }
     }
     if (*ls == '>') {
       if (para_marker != M_QUOTE) flush(para_marker, 0);
       para_marker = M_QUOTE;
-      ++ls;
-      if (ls < q && *ls == ' ') ++ls;
+      while (ls < q && *ls == '>') {  // nested quotes are drawn as one
+        ++ls;
+        while (ls < q && *ls == ' ') ++ls;
+      }
       if (ls == q) { flush(M_QUOTE, 0); continue; }
+      // GitHub alerts: "> [!NOTE]" -> a bold "Note" line.
+      if (starts_with(ls, q, "[!") && q[-1] == ']' && q - ls < 16) {
+        flush(M_QUOTE, 0);
+        w.begin(M_QUOTE);
+        w.mark(BOLD_ON);
+        w.cp((uint8_t)ls[2]);
+        for (const char* r = ls + 3; r < q - 1; ++r) w.cp((uint8_t)tolower((uint8_t)*r));
+        w.mark(BOLD_OFF);
+        w.end();
+        continue;
+      }
     }
-    if (*ls == '|') {  // table row: cells separated by spaces, separator rows dropped
+    if (para_marker != M_QUOTE && memchr(ls, '|', q - ls) && p < e) {  // table: header + delimiter row
+      const char* dq = line_end(p, e);
+      if (table_delim(p, dq)) {
+        flush(para_marker, 0);
+        para_marker = 0;
+        const char* delim = p;
+        rows.clear();
+        rows.push_back({ls, q});
+        p = dq < e ? dq + 1 : e;
+        while (p < e) {
+          const char* rq = line_end(p, e);
+          if (blank(p, rq) || !memchr(p, '|', rq - p)) break;
+          rows.push_back({p, rq});
+          p = rq < e ? rq + 1 : e;
+        }
+        md_table(w, rows, delim, dq, L);
+        continue;
+      }
+    }
+    if (*ls == '|') {  // a row without a header: cells separated by " | "
       flush(para_marker, 0);
       bool sep = true;
       for (const char* r = ls; r < q; ++r) sep &= (*r == '|' || *r == '-' || *r == ':' || *r == ' ');
       if (sep) continue;
-      w.begin(M_PRE);  // keeps the columns' spacing
+      w.begin(M_PRE);
       Buf row;
       for (const char* r = ls + 1; r < q; ++r) {
         if (*r == '|') row.put(" | ");
         else row.put(*r);
       }
       while (row.n && (row.last() == ' ' || row.last() == '|')) --row.n;
-      md_inline(row.p, row.p + row.n, w);
+      md_inline(row.p, row.p + row.n, w, MdLinks{nullptr, &refs});
       w.end();
       continue;
     }

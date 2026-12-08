@@ -123,7 +123,7 @@
     <ul class="en" lang="en">
       <li><b>First flash</b> (factory firmware still on the device): if the browser cannot connect or reset it, put the chip into download mode first: with USB connected, hold the power button until the LED on the back blinks red, then press Install.</li>
       <li><b>After flashing</b> the chip may stay in ROM download mode and the screen does not change: long-press the power button to switch off, unplug and replug USB, then short-press the power button.</li>
-      <li>When asked whether to <b>erase</b> the device: yes when coming from the factory or another firmware; no when updating PaperTerminal (erasing clears WiFi, the device key, saved hosts and bookmarks). Without erase, this page writes only the bootloader, partition table and app, so the settings are kept.</li>
+      <li>When asked whether to <b>erase</b> the device: yes when coming from the factory or another firmware; no when updating PaperTerminal (erasing clears WiFi, the device key, saved hosts and bookmarks). Without erase, this page writes only the bootloader, partition table, app and (full) the emoji data, so the settings are kept.</li>
       <li>Then: <code>wifi "&lt;ssid&gt;"</code>, <code>keygen</code>, <code>pubkey</code>, <code>host add myserver user@example.com</code>, <code>ssh myserver</code>. See the <a href="https://github.com/Kymer0615/paper_terminal#readme">README</a>.</li>
     </ul>
   </div>
@@ -131,10 +131,10 @@
   <h2><span class="zh">用命令行刷</span><span class="en">From the command line</span></h2>
   <p class="zh">从 <a href="https://github.com/Kymer0615/paper_terminal/releases">Releases</a> 下载，先 <code>pip install esptool</code>。首次安装：
     <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code>（这个单文件镜像会清掉设置）；升级：
-    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code>（设置保留）。</p>
+    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin 0x650000 paper_terminal-emoji.bin</code>（设置保留；emoji 数据需要新分区表，从旧版本升级时先用本页安装一次）。</p>
   <p class="en">From the <a href="https://github.com/Kymer0615/paper_terminal/releases">releases</a>, with <code>pip install esptool</code>. First install:
     <code>esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin</code> (this single image clears the settings); updates:
-    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin</code> (settings kept).</p>
+    <code>esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin 0x650000 paper_terminal-emoji.bin</code> (settings kept; the emoji data needs the new partition table: when coming from an older version, install once with this page first).</p>
 </main>
 <script>
   document.getElementById("lang-switch").addEventListener("click", function () {

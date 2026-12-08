@@ -69,7 +69,7 @@ Pick one of three ways. The firmware comes in two variants:
 
 | Variant | Contents | Size (app) |
 |---|---|---|
-| `full` (recommended) | All features, 5 font sizes | about 5.8 MB |
+| `full` (recommended) | All features, 5 font sizes; emoji in the reader (0.86 MB of data in its own partition) | about 5.8 MB |
 | `lite` | SSH terminal + touch keyboard + Sixel + clipboard + command history (memory only), 12×24 / 16×32 fonts | about 4.4 MB |
 
 1. **Web installer**: open <https://kymer0615.github.io/paper_terminal/> in desktop Chrome or Edge, connect the PaperS3 over USB-C and click "Install". It writes the bootloader, partition table and app separately, so an update (without "erase") keeps your settings. See [`docs/README.md`](docs/README.md).
@@ -78,10 +78,11 @@ Pick one of three ways. The firmware comes in two variants:
      ```sh
      esptool.py --chip esp32s3 write_flash 0x0 paper_terminal-full.bin
      ```
-   * update: `paper_terminal-full-app.bin`, the app alone, at 0x10000 (settings kept):
+   * update: `paper_terminal-full-app.bin`, the app alone, at 0x10000 (settings kept), and for `full` the emoji data `paper_terminal-emoji.bin` at 0x650000:
      ```sh
-     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin
+     esptool.py --chip esp32s3 write_flash 0x10000 paper_terminal-full-app.bin 0x650000 paper_terminal-emoji.bin
      ```
+     The emoji data needs the `emoji` partition, which came with a new partition table (see the [changelog](CHANGELOG.md)). A device installed before that gets the table from one install with the web installer (settings kept) or the single image; until then the app image still works, and emoji are drawn as boxes. `status` says whether the emoji data is there.
    M5Burner works too, once the firmware is listed there (see [`docs/M5BURNER.md`](docs/M5BURNER.md)). It writes the single image, so it clears the settings every time: use it for the first install, and the web installer or the app image for updates.
 3. **Build from source**: see [Building from source](#building-from-source), `pio run -e full -t upload`.
 
@@ -277,7 +278,8 @@ The device has one clipboard: touch selections and remote programs writing with 
   - `view novel.txt`: looks in the current directory first, then for `/books/novel.txt` and `/novel.txt`.
   - `view myserver:~/Books/`: lists a directory on the host `myserver` (a name saved with `host add`; jump hosts work as usual); `view myserver:~/Books/a.epub` opens a book there.
 - txt can be UTF-8, UTF-16 with a BOM, or GBK/GB18030 (detected automatically). Lines like "第一章……" or "第三回……" (Chinese chapter headings) are treated as chapter titles and start a new page; hard-wrapped English text such as Project Gutenberg books is reflowed.
-- Markdown headings, bold, lists, quotes and code blocks are laid out; other markup is removed. EPUB is read in spine order, keeping paragraphs and headings; images are skipped.
+- Markdown: headings, bold, lists (also task lists), quotes (GitHub's `> [!NOTE]` alerts too), code blocks and code spans, footnotes and tables are laid out; links show their text; front matter (`---` YAML at the top), HTML comments and images (badges included) are left out. A table narrow enough for a portrait page keeps its columns, aligned, in the code font; a wider one becomes one paragraph per row (`• first cell — Header: cell · ...`). EPUB is read in spine order, keeping paragraphs and headings; images are skipped.
+- Emoji (`full`): drawn from Noto Emoji's black-and-white outlines at the text size, in every format the reader shows (txt, md, epub, HTML, web pages, book titles). Sequences are joined as on a phone: 👨‍💻, 🏳️‍🌈, flags (a small flag with the country code), keycaps 1️⃣; skin tones are drawn as the default one. Characters that are text by default (© ↔ ☺ ♥) stay text unless followed by U+FE0F. The data lives in its own flash partition; without it emoji are drawn as boxes.
 - Fonts: efont for CJK, FreeSerif (proportional) for Latin text. 12 sizes from 16 to 44 pixels; line breaking follows Chinese punctuation rules, text is justified, and Chinese paragraphs are indented by two characters.
 - CBZ: JPEG/PNG/WebP pages in natural file-name order (`p2` before `p10`), scaled to full screen, tone-mapped and dithered to 16 grays: a global contrast stretch mixed half and half with local contrast (CLAHE over tiles of about 128 px), so detail in shadows and bright skies stays visible while white paper stays white. The same applies to pictures, PDF pages, web pictures and the power-off cover. Remote CBZ pages are fetched one at a time with `unzip -p` on the host (without unzip the whole file is downloaded, up to 6 MB). Progressive JPEG is not supported. WebP: lossy and lossless, transparency is shown on white; animated WebP is not supported.
 - PDF: the host needs poppler (`pdfinfo`, `pdftoppm`; `poppler-utils` on Debian, `brew install poppler` on macOS). The host renders each page to a grayscale PNG at the screen size and sends it over; while you read a page, the next one is prefetched in the background.
@@ -327,6 +329,7 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - Pages are converted to plain text and shown in the reader: paging, font size, contents and the progress bar work as for books. Headings, paragraphs, lists, quotes and preformatted text are kept; each table row becomes a paragraph; images with alt text show as `[img: description]`.
 - Link texts are followed by a number, e.g. `E-paper[12]`. To follow a link, type the number and press Enter (or press `f` first), tap the number `[12]`, or use the "Links" list in the menu.
 - Encodings: UTF-8; GBK/GB2312/GB18030 and ISO-8859-1/Windows-1252 are converted automatically.
+- Markdown (an address ending in `.md`, or a `text/markdown` page) is shown like a `.md` book, with numbered links; a file page on github.com (`.../blob/<branch>/README.md`) is fetched from raw.githubusercontent.com instead, so READMEs read well.
 - Plain text is shown like txt; JPEG/PNG/WebP are shown full screen; for EPUB/PDF/CBZ/ZIP you are asked whether to save the file to the current directory on the microSD card, to open later with `view`.
 - Certificates are not checked (the device has no CA certificates), at most 8 redirects are followed, and at most 2 MB is read per page. While loading, press `q`, Esc or Ctrl-C, or tap the screen, to stop. The back/forward history holds up to 40 pages.
 - Not supported: JavaScript, cookies and logins, form submission (except search), images inside pages.
@@ -410,7 +413,7 @@ pio run -e full -t mergebin        # dist/paper_terminal-full.bin: single image,
 pio device monitor                 # USB serial (log, console mirror)
 ```
 
-Pinned versions: espressif32 6.9.0 (Arduino-ESP32 2.0.x), M5Unified 0.2.29, M5GFX 0.3.0, LibSSH-ESP32 5.10.0. Partition table `default_16MB.csv` (app 6.25 MB ×2, spiffs 3.4 MB).
+Pinned versions: espressif32 6.9.0 (Arduino-ESP32 2.0.x), M5Unified 0.2.29, M5GFX 0.3.0, LibSSH-ESP32 5.10.0. Partition tables: `full` uses `partitions_full.csv` (app 6.25 MB at 0x10000, `emoji` data 2 MB at 0x650000, spiffs 3.4 MB; no second app slot, as there are no OTA updates); `lite` keeps Arduino's `default_16MB.csv` (app 6.25 MB ×2, spiffs 3.4 MB). NVS, spiffs and coredump are at the same places in both, so switching keeps the settings. `pio run -e full -t upload` also writes `assets/emoji.bin` to the emoji partition (`tools/emoji_image.py`).
 
 ### Feature flags
 
@@ -472,6 +475,8 @@ pip install -r tools/requirements.txt
 sh tools/fetch_fonts.sh                # download the fonts into fonts/ (not committed)
 python3 tools/mkfont.py --all --preview /tmp/preview.png
 ```
+
+`assets/emoji.bin` (the emoji partition's data) is generated and committed too; `python3 tools/mkemoji.py` rebuilds it from the Noto Emoji font and Unicode's `emoji-test.txt` that `fetch_fonts.sh` downloads (it also needs HarfBuzz's `hb-shape`, e.g. `brew install harfbuzz` or `apt install libharfbuzz-bin`).
 
 Font sources and licenses are in [`fonts/LICENSES.md`](fonts/LICENSES.md): Fira Mono (Nerd Fonts version), DejaVu Sans Mono / DejaVu Sans, Noto Sans Symbols / Symbols 2 / Math, all freely redistributable. `rd_gbk.cpp` (the GBK table) is generated by `tools/mkgbk.py`.
 

@@ -20,6 +20,7 @@
 #include "clipboard.h"
 #endif
 #if PT_VIEW
+#include "rd_emoji.h"
 #include "reader.h"
 #endif
 #include "console_tools.h"
@@ -855,6 +856,9 @@ void Console::cmd_status() {
               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   vt_->printf("last boot: %s\r\n", store::last_boot().c_str());
   vt_->printf("%s\r\n", power_info().c_str());
+#if PT_VIEW
+  vt_->printf("%s\r\n", rd::emoji_info());
+#endif
   if (disp_) vt_->printf("font %s, rotation %s\r\n", disp_->font_info().c_str(), disp_->rotation_info().c_str());
   String fp = sshkey::fingerprint();
   vt_->printf("device key %s\r\n", fp.length() ? fp.c_str() : "(none: run keygen)");

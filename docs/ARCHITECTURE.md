@@ -96,6 +96,10 @@ Reconnects after a drop are left to the Arduino WiFi library, which reuses that 
 * `rd_layout.cpp` lays it out: proportional Latin (FreeSerif) and the cell fonts' symbols, CJK
   from efont, CJK line-breaking rules, justification. Any page can be drawn from an offset at
   once; the page table is built in the background.
+* `rd_emoji.cpp` (full build) finds emoji sequences in the text for the layout (longest match in
+  a sorted table) and draws them with stb_truetype (`lib/stb_truetype`) from the `emoji` flash
+  partition, which holds `assets/emoji.bin` (`tools/mkemoji.py`: a Noto Emoji subset and the
+  sequence table) and is memory-mapped on first use.
 * `reader.cpp` is the full-screen viewer: gestures, menu, table of contents, bookmarks, settings,
   CBZ / picture paging (`picture.cpp` decodes and dithers JPEG / PNG, and WebP through `lib/libwebp`), and PDF pages rendered by
   the SSH host with `pdftoppm` and prefetched.

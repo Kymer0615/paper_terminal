@@ -35,6 +35,13 @@ struct WebPage {
 // ISO-8859-1 / Windows-1252 are converted; undeclared bytes that are not UTF-8 are taken as GBK.
 bool web_html(Buf& raw, const std::string& content_type, WebPage& page);
 bool web_text(Buf& raw, WebPage& page);
+// Markdown (a .md address served as text/plain, as raw GitHub files are, or text/markdown):
+// headings, lists, tables ... with followable links.
+bool web_markdown(Buf& raw, const std::string& content_type, WebPage& page);
+bool is_markdown(const std::string& url, const std::string& content_type);
+// A Markdown file's page on github.com (".../blob/<ref>/x.md") -> the file itself on
+// raw.githubusercontent.com; any other URL as it is.
+std::string github_raw(const std::string& url);
 // A page with a heading and a message (errors, "not supported" ...); `detail` is plain text.
 void web_message(WebPage& page, const std::string& title, const std::string& detail);
 
