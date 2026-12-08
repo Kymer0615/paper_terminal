@@ -31,6 +31,7 @@
 #include "touchkbd.h"
 #include "statusbar.h"
 #include "pomodoro.h"
+#include "power.h"
 #include "clipboard.h"
 #include "view.h"
 #include "vt.h"
@@ -582,10 +583,13 @@ static void cpu_fast(bool fast) {
 namespace term {
 String power_info() {
   uint32_t slow = g_slow_ms + (g_fast ? 0 : millis() - g_slow_since);
-  char b[160];
-  snprintf(b, sizeof(b), "cpu %u MHz now, at 80 MHz %u%% of the time since boot; standby %u time%s since boot",
+  char b[200];
+  snprintf(b, sizeof(b),
+           "cpu %u MHz now, at 80 MHz %u%% of the time since boot; standby %u time%s since boot\r\n"
+           "usb: computer %s, charging %s (no standby with either)",
            (unsigned)getCpuFrequencyMhz(), (unsigned)(millis() ? (uint64_t)slow * 100 / millis() : 0),
-           (unsigned)g_standbys, g_standbys == 1 ? "" : "s");
+           (unsigned)g_standbys, g_standbys == 1 ? "" : "s", HWCDC::isPlugged() ? "yes" : "no",
+           M5.Power.isCharging() == m5::Power_Class::is_charging ? "yes" : "no");
   return b;
 }
 }  // namespace term
@@ -595,6 +599,12 @@ static void wifi_power(bool responsive) {
   int ps = responsive ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM;
   if (ps == g_wifi_ps) return;
   if (esp_wifi_set_ps((wifi_ps_type_t)ps) == ESP_OK) g_wifi_ps = ps;
+}
+
+// A computer on the USB port (start-of-frame packets), or charging: power is plentiful, and the
+// light sleep would drop the USB serial link. A full battery on a charger looks like battery.
+static bool on_usb() {
+  return HWCDC::isPlugged() || M5.Power.isCharging() == m5::Power_Class::is_charging;
 }
 
 static bool standby_blocked() {
@@ -609,8 +619,10 @@ static void standby() {
   usb_printf("[power] standby\r\n");
   ++g_standbys;
   cpu_fast(true);
-  g_bar.set_standby(true);
-  g_bar.tick(String());
+  if (!g_fullscreen) {  // a full-screen page (a book) stays exactly as it is
+    g_bar.set_standby(true);
+    g_bar.tick(String());
+  }
   g_view.flush();
   // The screen settles, then the panel supply goes off (2 s after the last frame): its timer
   // does not run while the chip sleeps.
@@ -640,8 +652,10 @@ static void standby() {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
   M5.update();
-  g_bar.set_standby(false);
-  g_bar.tick(String());
+  if (!g_fullscreen) {
+    g_bar.set_standby(false);
+    g_bar.tick(String());
+  }
   if (wifi) wifi_join();
   g_input_ms = g_busy_ms = millis();
 }
@@ -658,17 +672,27 @@ static int standby_hook(int minutes) {
 }
 
 // Once per loop: the CPU clock, WiFi power save and standby. Returns the delay before the next turn.
-static TickType_t power_tick(bool busy) {
+static TickType_t power_tick(bool busy, bool may_standby = true) {
   const uint32_t now = millis();
   if (busy || g_epd.working()) g_busy_ms = now;
   const bool idle = now - g_busy_ms > 1000;
   cpu_fast(!idle);
   wifi_power(g_ssh.is_open() || now - g_input_ms < 10000);
-  if (g_standby_min > 0 && idle && now - g_input_ms >= (uint32_t)g_standby_min * 60000u && !standby_blocked() &&
-      !HWCDC::isPlugged())
+  if (may_standby && g_standby_min > 0 && idle && now - g_input_ms >= (uint32_t)g_standby_min * 60000u &&
+      !standby_blocked() && !on_usb())
     standby();
   return idle ? pdMS_TO_TICKS(25) : 1;
 }
+
+namespace term {
+TickType_t power_poll(bool input, bool busy, bool may_standby) {
+  if (input) {
+    g_input_ms = g_busy_ms = millis();
+    cpu_fast(true);
+  }
+  return power_tick(busy, may_standby);
+}
+}  // namespace term
 
 static void ui_task(void*) {
   // Power button pressed while running (see setup): power off from here, not from setup(). The

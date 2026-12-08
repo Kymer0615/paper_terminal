@@ -21,9 +21,6 @@ class Keymap;
 #endif
 
 // Display settings the console can change (implemented in main.cpp).
-// "cpu ... MHz now, ...": the power-saving state (main.cpp).
-String power_info();
-
 struct DisplayHooks {
   String (*font_info)();        // e.g. "12x24 (80x22)"
   bool (*set_font)(int step, int cell_w);  // step -1/+1, or cell_w > 0 for an exact size

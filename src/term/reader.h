@@ -226,6 +226,7 @@ class Viewer {
   // while a page is being drawn are dropped (no double turns).
   bool touch_armed_ = true;
   uint32_t shown_ms_ = 0;
+  bool input_seen_ = false;  // keys read since the last idle() (power saving)
 };
 
 }  // namespace term

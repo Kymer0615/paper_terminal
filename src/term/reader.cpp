@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "picture.h"
+#include "power.h"
 #include "rd_doc.h"
 #include "store.h"
 
@@ -1026,6 +1027,14 @@ void Viewer::idle(bool reading) {
     if (r != 0) { pre_running_ = false; pre_ok_ = r > 0 && ssh_.exec_status() == 0; }
   }
   io_.view->tick();
+  // Power saving as in the console: slower turns at 80 MHz while nothing happens; standby after
+  // the idle time on a local book or the books screen (a book on a host would lose its SSH
+  // connection, a web page its network).
+  const bool input = input_seen_ || M5.Touch.getCount() > 0;
+  input_seen_ = false;
+  const bool busy = pre_running_ || (kind_ == K_TEXT && !shelf_ && !layout_.done());
+  TickType_t extra = power_poll(input, busy, !web_ && !src_.remote);
+  if (extra > 1) vTaskDelay(extra);
 }
 
 // ---------------------------------------------------------------------------
@@ -1037,6 +1046,10 @@ int Viewer::read_key() {
     in_pos_ = 0;
     in_n_ = io_.read(in_, sizeof(in_));
     if (in_n_ < 0) in_n_ = 0;
+    if (in_n_ > 0) {  // full speed before the key turns a page
+      input_seen_ = true;
+      power_poll(true, true, false);
+    }
   }
   while (in_pos_ < in_n_) {
     char c = in_[in_pos_++];

@@ -23,6 +23,7 @@
 #include "reader.h"
 #endif
 #include "console_tools.h"
+#include "power.h"
 #include "sdcard.h"
 #include "pomodoro.h"
 #include "store.h"
