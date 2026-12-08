@@ -470,7 +470,12 @@ void TouchKeyboard::send(const char* a) {
   }
   for (int i = 0; !done && i < (int)(sizeof(toks) / sizeof(toks[0])); ++i) {
     if (!strcmp(a, toks[i].name)) {
-      vterm_keyboard_key(vt_, toks[i].key, (VTermModifier)vmod);
+      VTermKey key = toks[i].key;
+      // Enter, Backspace and Esc are plain characters: with Shift or Ctrl libvterm would send them
+      // as CSI-u sequences, which shells and the console do not read (Enter "did nothing" while
+      // Shift was on for capitals).
+      bool literal = key == VTERM_KEY_ENTER || key == VTERM_KEY_BACKSPACE || key == VTERM_KEY_ESCAPE;
+      vterm_keyboard_key(vt_, key, literal ? alt_only : (VTermModifier)vmod);
       done = true;
     }
   }

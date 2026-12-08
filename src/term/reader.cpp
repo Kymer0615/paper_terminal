@@ -998,7 +998,7 @@ void Viewer::save_pos() {
 // Background work while waiting for input: the page table, the next comic / PDF page, and the
 // 16-gray redraw. `reading`: the page is on screen (no menu over the footer).
 void Viewer::idle(bool reading) {
-  if (kind_ == K_TEXT && !layout_.done()) {
+  if (kind_ == K_TEXT && !shelf_ && !layout_.done()) {
     uint32_t t0 = millis();
     while (millis() - t0 < 20 && !layout_.extend(2)) {
     }
@@ -1626,6 +1626,55 @@ bool Viewer::books_menu() {
   if (r < 0) { show(true); return false; }
   next_book_ = list[r].arg;
   return true;
+}
+
+String Viewer::library(String dir, String& err) {
+  shelf_ = true;
+  init_fonts();  // normally done by load(); the list is drawn with the reader's fonts
+  err = "";
+  std::vector<RecentBook> recent = viewer_recent();
+  for (bool top = true;; top = false) {
+    std::vector<ViewEntry> files;
+    bool listed = viewer_list_sd(dir, files, err);
+    if (!listed) {
+      files.clear();
+      if (recent.empty() || !top) return "";
+      err = "";  // the card is missing: the recent books may be on a host
+    }
+    if (dir.length() > 1 && dir.endsWith("/")) dir.remove(dir.length() - 1);
+    const String prefix = dir == "/" ? String("/") : dir + "/";
+    if (dir.length() > 1 && listed) files.insert(files.begin(), ViewEntry{"../", 0});
+    const size_t nr = top ? recent.size() : 0;
+    const int n = (int)(nr + files.size());
+    if (!n) {
+      err = "no books yet: put txt / md / epub / cbz / pdf files in /books on the SD card";
+      return "";
+    }
+    String title = top ? String("Books") : "Books  " + prefix;
+    int r = pick(title.c_str(), n, 0, [&](int i, Row& row) {
+      if (i < (int)nr) {
+        row.top = "Recently read";
+        row.main = recent[i].title.length() ? recent[i].title : recent[i].arg;
+        row.right = pct_text(recent[i].permille);
+        return;
+      }
+      const ViewEntry& e = files[i - nr];
+      row.top = i == (int)nr ? prefix : String();
+      row.main = e.name;
+      if (e.size >= (1u << 20)) row.right = String(e.size / 1048576.0, 1) + " MB";
+      else if (e.size) row.right = String((unsigned)((e.size + 1023) >> 10)) + " KB";
+    }, false);
+    if (r < 0) return "";
+    if (r < (int)nr) return recent[r].arg;
+    const String& name = files[r - nr].name;
+    if (!name.endsWith("/")) return prefix + name;
+    if (name == "../") {
+      int slash = dir.lastIndexOf('/');
+      dir = slash > 0 ? dir.substring(0, slash) : String("/");
+    } else {
+      dir = prefix + name;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

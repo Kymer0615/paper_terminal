@@ -34,14 +34,25 @@ namespace term {
 
 static const char* PROMPT = "\x1b[1mpt>\x1b[0m ";
 
-// Splits on spaces; "double quotes" group words (SSIDs with spaces).
-// Words split at spaces; "..." and '...' group, a backslash escapes the next character.
+// Words split at spaces; "..." and '...' group (SSIDs with spaces), a backslash escapes the next
+// character. A quote opens only at the start of a word, and one never closed is kept as it is:
+// a pasted name like it's_mine keeps its apostrophe.
 static std::vector<String> split(const String& s) {
   std::vector<String> out;
   String cur;
   char quote = 0;
+  size_t open_at = 0;
   bool any = false;
-  for (size_t i = 0; i < s.length(); ++i) {
+  for (size_t i = 0;; ++i) {
+    if (i >= s.length()) {
+      if (!quote) break;
+      // Never closed: back to it, as an ordinary character this time.
+      cur = String(quote);
+      quote = 0;
+      any = true;
+      i = open_at;
+      continue;
+    }
     char c = s[i];
     if (c == '\\' && i + 1 < s.length() && quote != '\'') { cur += s[++i]; any = true; continue; }
     if (quote) {
@@ -49,7 +60,12 @@ static std::vector<String> split(const String& s) {
       else cur += c;
       continue;
     }
-    if (c == '"' || c == '\'') { quote = c; any = true; continue; }
+    if ((c == '"' || c == '\'') && !any) {
+      quote = c;
+      open_at = i;
+      any = true;
+      continue;
+    }
     if (c == ' ' || c == '\t') {
       if (any) { out.push_back(cur); cur = ""; any = false; }
       continue;
@@ -119,8 +135,7 @@ void Console::begin(Vt* vt, View* view, SshClient* ssh, ReadFn read) {
 void Console::banner() {
   vt_->print("\x1b[1mPaperTerminal\x1b[0m  standalone SSH terminal - type \x1b[1mhelp\x1b[0m\r\n");
   if (!sshkey::exists()) vt_->print("No device key yet: run \x1b[1mkeygen\x1b[0m, then \x1b[1mpubkey\x1b[0m.\r\n");
-  String ssid, pass;
-  if (!store::wifi(ssid, pass)) vt_->print("WiFi not configured: wifi \"<ssid>\"\r\n");
+  if (store::wifi_nets().empty()) vt_->print("WiFi not configured: wifi \"<ssid>\"\r\n");
 }
 
 void Console::prompt() {
@@ -535,9 +550,9 @@ static String font_sizes(const char* sep) {
 // Only the commands this build has (see features.h); the Tab list below follows the same flags.
 void Console::cmd_help() {
   vt_->print(
-      "  wifi \"<ssid>\"                 save and join a network (asks for the password)\r\n"
+      "  wifi \"<ssid>\"                 save and join a network (asks for the password), or switch to a saved one\r\n"
       "  wifi -e \"<ssid>\" [pap]        join a WPA2-Enterprise network, e.g. eduroam (asks for the login)\r\n"
-      "  wifi                          show state\r\n"
+      "  wifi                          show state and the saved networks   wifi -d \"<ssid>\": forget one\r\n"
       "  scan                          list networks\r\n"
       "  keygen [-f]                   create the device ed25519 key (-f replaces it)\r\n"
       "  pubkey                        show the public key (+ QR, + USB serial)\r\n"
@@ -561,13 +576,13 @@ void Console::cmd_help() {
       "  date                          current date and time\r\n"
       "  statusbar [on|off]            the bar at the top: time, host, WiFi, battery\r\n"
 #if PT_POMODORO
-      "  pomo [start [min] | pause | resume | skip | stop | show | set ...]   pomodoro timer (status bar)\r\n"
+      "  pomo [start [min] | pause | resume | skip | stop | status | set ...]   pomodoro timer (plain pomo: the timer page)\r\n"
 #endif
 #if PT_LOCK
       "  lock [on | off | now | passcode | clear]   screen lock with a PIN or password (Fn page: Lock)\r\n"
 #endif
 #if PT_VIEW
-      "  view [<file> | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host)\r\n"
+      "  view [<file> | <dir>/ | <name>:<path> | <n>]  read txt/md/epub/cbz (SD or host), pdf (host); plain view: books\r\n"
 #endif
 #if PT_NETTOOLS
       "  ping <host> [n] | nslookup <name>   network checks (Ctrl-C stops)\r\n"
@@ -587,9 +602,9 @@ void Console::cmd_help() {
       "  clip [text | clear]          the clipboard (long press + drag copies; Fn page Paste)\r\n"
 #endif
 #if PT_COVER
-      "  poweroff | cover [<picture> | show | off]   power off, showing the cover picture\r\n"
+      "  poweroff | cover [<picture> | off]   power off, showing the cover picture (plain cover: preview)\r\n"
 #if PT_LOCK
-      "  cover lock [<picture> | show | off]   the cover shown instead while the lock is on\r\n"
+      "  cover lock [<picture> | off]   the cover shown instead while the lock is on (plain: preview)\r\n"
 #endif
 #else
       "  poweroff                      power off (the power button does the same)\r\n"
@@ -602,23 +617,28 @@ void Console::cmd_help() {
 
 void Console::cmd_wifi(const std::vector<String>& a) {
   if (a.size() == 1) {
-    String ssid, pass;
-    store::wifi(ssid, pass);
-    store::WifiEap e;
-    bool eap = store::wifi_eap(e);
-    if (WiFi.status() == WL_CONNECTED)
+    bool up = WiFi.status() == WL_CONNECTED;
+    if (up)
       vt_->printf("connected to %s, %s, RSSI %d dBm\r\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
                   WiFi.RSSI());
-    else if (ssid.length())
-      vt_->printf("not connected (saved network: %s)\r\n", ssid.c_str());
     else
-      vt_->print("no network saved\r\n");
-    if (eap)
-      vt_->printf("802.1X: %s as %s%s%s, %s\r\n", wifi_eap_name(e.inner), e.user.c_str(),
-                  e.anon.length() ? ", outer identity " : "", e.anon.c_str(),
-                  e.ca.length() ? "server checked against the saved CA" : "server NOT checked (no CA)");
+      vt_->print("not connected\r\n");
+    auto nets = store::wifi_nets();
+    if (nets.empty()) vt_->print("no network saved: wifi \"<ssid>\"\r\n");
+    else vt_->print("saved, most recent first (the strongest one in range is joined):\r\n");
+    for (auto& n : nets) {
+      const store::WifiEap& e = n.eap;
+      vt_->printf(" %s %s", up && n.ssid == WiFi.SSID() ? "*" : " ", n.ssid.c_str());
+      if (e.inner.length())
+        vt_->printf("  802.1X: %s as %s%s%s, %s", wifi_eap_name(e.inner), e.user.c_str(),
+                    e.anon.length() ? ", outer identity " : "", e.anon.c_str(),
+                    e.ca.length() ? "server checked against the saved CA" : "server NOT checked (no CA)");
+      else if (!n.pass.length())
+        vt_->print("  (open)");
+      vt_->print("\r\n");
+    }
     int r = wifi_last_reason();
-    if (WiFi.status() != WL_CONNECTED && r) {
+    if (!up && r) {
       const char* t = wifi_reason_text(r);
       vt_->printf("last error: %d%s%s\r\n", r, *t ? ", " : "", t);
     }
@@ -628,18 +648,38 @@ void Console::cmd_wifi(const std::vector<String>& a) {
     cmd_wifi_eap(a);
     return;
   }
-  String ssid = a[1], pass;
+  if (a[1] == "-d") {
+    if (a.size() != 3) { vt_->print("usage: wifi -d \"<ssid>\"\r\n"); return; }
+    if (!store::remove_wifi(a[2])) { vt_->printf("%s is not saved\r\n", a[2].c_str()); return; }
+    vt_->printf("forgot %s\r\n", a[2].c_str());
+    if (WiFi.SSID() == a[2] || WiFi.status() != WL_CONNECTED) {
+      WiFi.disconnect();
+      wifi_join();  // another saved one, if any
+    }
+    return;
+  }
+  if (a.size() > 3) { vt_->print("usage: wifi \"<ssid>\" [password]   (quote a name with spaces)\r\n"); return; }
+  store::WifiNet n;
+  bool saved = store::find_wifi(a[1], n);
+  String pass;
   if (a.size() > 2) {
     pass = a[2];
   } else {
-    vt_->print("password (not shown, empty for an open network): ");
+    vt_->print(saved ? "password (not shown, Enter: the saved settings): "
+                     : "password (not shown, empty for an open network): ");
     pump();
     pass = read_line_blocking(false);
+    if (read_cancelled_) return;
   }
-  store::set_wifi(ssid, pass);
+  if (!saved || pass.length()) {
+    n = store::WifiNet();
+    n.ssid = a[1];
+    n.pass = pass;
+  }
+  store::put_wifi(n);  // as the most recent (a personal network has no CA: always fits)
   WiFi.disconnect();
-  wifi_join();
-  wait_wifi(ssid);
+  wifi_join(n.ssid);
+  wait_wifi(n.ssid);
 }
 
 // wifi -e <ssid> [pap]: a WPA2-Enterprise network (eduroam and the like).
@@ -689,12 +729,16 @@ void Console::cmd_wifi_eap(const std::vector<String>& a) {
     vt_->print("\x1b[1mwarning:\x1b[0m without a CA certificate the server is not checked: a fake access point\r\n"
                "with the same name could capture this password. Your IT pages usually offer the CA.\r\n");
   }
-  if (!store::set_wifi_eap(ssid, pass, e)) {
+  store::WifiNet n;
+  n.ssid = ssid;
+  n.pass = pass;
+  n.eap = e;
+  if (!store::put_wifi(n)) {
     vt_->print("not enough room in the settings storage for the CA: nothing saved\r\n");
     return;
   }
   WiFi.disconnect();
-  wifi_join();
+  wifi_join(ssid);
   wait_wifi(ssid);
 }
 
@@ -704,9 +748,10 @@ void Console::wait_wifi(const String& ssid) {
   pump();
   for (uint32_t t0 = millis(); millis() - t0 < 20000;) {
     if (WiFi.status() == WL_CONNECTED) {
-      vt_->printf("connected, %s\r\n", WiFi.localIP().toString().c_str());
+      vt_->printf("connected to %s, %s\r\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
       return;
     }
+    wifi_poll();  // not around: another saved network
     if (interrupted()) break;
     vTaskDelay(pdMS_TO_TICKS(100));
   }
@@ -723,7 +768,20 @@ void Console::cmd_scan() {
   pump();
   view_->flush();
   WiFi.mode(WIFI_STA);
+  // A scan for another saved network may be running (wifi_poll): let it finish.
+  for (uint32_t t0 = millis(); WiFi.scanComplete() == WIFI_SCAN_RUNNING && millis() - t0 < 10000;) delay(100);
+  // The driver refuses to scan while it is trying to join (a saved network out of range keeps it
+  // trying): stop that first, and join again afterwards.
+  bool idle = WiFi.status() != WL_CONNECTED;
+  if (idle) {
+    WiFi.setAutoReconnect(false);  // its retry would abort the scan; wifi_join turns it back on
+    WiFi.disconnect();
+  }
   int n = WiFi.scanNetworks();
+  for (int i = 0; n == WIFI_SCAN_FAILED && i < 3; ++i) {
+    delay(300);
+    n = WiFi.scanNetworks();
+  }
   for (int i = 0; i < n && i < 20; ++i) {
     wifi_auth_mode_t m = WiFi.encryptionType(i);
     vt_->printf("  %4d dBm  %s%s\r\n", WiFi.RSSI(i), WiFi.SSID(i).c_str(),
@@ -731,8 +789,10 @@ void Console::cmd_scan() {
                 : m == WIFI_AUTH_ENTERPRISE || m == WIFI_AUTH_WPA3_ENT_192 ? "  (enterprise: wifi -e)"
                                                                             : "");
   }
-  if (n <= 0) vt_->print("  nothing found\r\n");
+  if (n == 0) vt_->print("  nothing found\r\n");
+  else if (n < 0) vt_->printf("  scan failed (%d)\r\n", n);
   WiFi.scanDelete();
+  if (idle) wifi_join();
 }
 
 void Console::cmd_status() {
@@ -1139,13 +1199,32 @@ void Console::cmd_date(const std::vector<String>&) {
 #if PT_VIEW
 void Console::cmd_view(const std::vector<String>& a) {
   ViewerIo io{view_, read_, this};
-  String arg = a.size() > 1 ? a[1] : String();
+  view_opened_ = false;
+  if (a.size() == 1) {  // plain "view": the books screen; closing a book comes back to it
+    for (;;) {
+      if (disp_ && disp_->fullscreen) disp_->fullscreen(true);
+      String err, pick;
+      {
+        Viewer shelf(io);
+        pick = shelf.library("", err);
+      }
+      if (disp_ && disp_->fullscreen) disp_->fullscreen(false);
+      if (disp_ && disp_->redraw) disp_->redraw();
+      else { view_->fill(255); vt_->redraw_all(); vt_->render(); }
+      view_->clean_refresh();
+      if (err.length()) vt_->printf("view: %s\r\n", err.c_str());
+      if (!pick.length()) return;
+      cmd_view({"view", pick});
+      if (!view_opened_) return;  // it said why on the terminal
+    }
+  }
+  String arg = a[1];
   bool number = arg.length() > 0;
   for (size_t i = 0; i < arg.length(); ++i) number &= isdigit((uint8_t)arg[i]) != 0;
   if (number) {
     int k = arg.toInt();
     if (k < 1 || k > (int)view_list_.size()) {
-      vt_->print("no such entry in the last listing (view lists the books)\r\n");
+      vt_->print("no such entry in the last listing (view <folder>/ lists one)\r\n");
       return;
     }
     arg = view_list_[k - 1];
@@ -1200,15 +1279,7 @@ void Console::cmd_view(const std::vector<String>& a) {
   }
   if (shown.length()) {  // a listing
     view_list_.clear();
-    if (!a.size() || a.size() == 1) {  // plain "view": recently read books first, to resume
-      auto recent = viewer_recent();
-      if (!recent.empty()) vt_->print("recent\r\n");
-      for (auto& r : recent) {
-        view_list_.push_back(r.arg);
-        vt_->printf("  %2u  %-40s %3d%%\r\n", (unsigned)view_list_.size(), r.title.c_str(), r.permille / 10);
-      }
-    }
-    size_t first = view_list_.size();
+    size_t first = 0;
     vt_->printf("%s\r\n", shown.c_str());
     if (list.empty()) vt_->print("  (no txt / md / epub / cbz / pdf files)\r\n");
     for (size_t i = 0; i < list.size(); ++i) {
@@ -1232,6 +1303,7 @@ void Console::cmd_view(const std::vector<String>& a) {
     return;
   }
   if (disp_ && disp_->fullscreen) disp_->fullscreen(true);
+  view_opened_ = true;
   v->run();
   String next = v->next_book();  // picked from the viewer's own book list
   delete v;

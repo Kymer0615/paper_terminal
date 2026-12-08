@@ -78,6 +78,10 @@ class Viewer {
   void run();
   // After run(): a book picked from the viewer's list of recent books (a "view" argument), or "".
   const String& next_book() const { return next_book_; }
+  // Plain "view": a full-screen list of the recently read books, then the books on the SD card
+  // (`dir`, "" = /books or /; folders open in place). Returns the "view" argument of the one
+  // picked, "" when closed or with `err` (no card, no books). Needs no load() first.
+  String library(String dir, String& err);
 
   // Web browser: shows a converted page (text or picture). The page's text is lent to the viewer
   // until unload_web() gives it back; links are followed by number, by tapping their "[n]"
@@ -172,6 +176,7 @@ class Viewer {
   Act touch_act(const Touch& t);
 
   ViewerIo io_;
+  bool shelf_ = false;  // library(): no book loaded
   ViewSource src_;
   Kind kind_ = K_TEXT;
   String title_, err_, next_book_;

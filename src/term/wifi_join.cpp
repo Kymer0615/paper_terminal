@@ -28,30 +28,36 @@ static void hook_events() {
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { s_reason = 0; }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
 }
 
-void wifi_join() {
-  hook_events();
-  String ssid, pass;
-  if (!store::wifi(ssid, pass)) return;
-  store::WifiEap e;
-  bool eap = store::wifi_eap(e);
+// Falling back to another saved network: the one being joined gets some time first (the WiFi
+// library retries it); if it is not around (or never connects), a scan picks the strongest saved
+// network in range.
+enum State { S_IDLE, S_TRYING, S_SCANNING, S_CONNECTED };
+static State s_state = S_IDLE;
+static uint32_t s_since = 0;
+static int s_count = 0;   // networks saved when joining
+static int s_rounds = 0;  // scans since the last connection
+
+static void begin_net(const store::WifiNet& n) {
   WiFi.mode(WIFI_STA);
   s_reason = 0;
-
   esp_wifi_sta_wpa2_ent_disable();
   esp_wifi_sta_wpa2_ent_clear_identity();
   esp_wifi_sta_wpa2_ent_clear_username();
   esp_wifi_sta_wpa2_ent_clear_password();
   esp_wifi_sta_wpa2_ent_clear_ca_cert();
   s_ca = "";
-  if (!eap) {
-    WiFi.begin(ssid.c_str(), pass.c_str());
+  WiFi.setAutoReconnect(true);  // off during a fallback scan
+  s_state = S_TRYING;
+  s_since = millis();
+  const store::WifiEap& e = n.eap;
+  if (!e.inner.length()) {
+    WiFi.begin(n.ssid.c_str(), n.pass.c_str());
     return;
   }
-
   const String& outer = e.anon.length() ? e.anon : e.user;
   esp_wifi_sta_wpa2_ent_set_identity((const uint8_t*)outer.c_str(), outer.length());
   esp_wifi_sta_wpa2_ent_set_username((const uint8_t*)e.user.c_str(), e.user.length());
-  esp_wifi_sta_wpa2_ent_set_password((const uint8_t*)pass.c_str(), pass.length());
+  esp_wifi_sta_wpa2_ent_set_password((const uint8_t*)n.pass.c_str(), n.pass.length());
   if (e.ca.length()) {
     s_ca = e.ca;
     // + 1: mbedtls reads a PEM buffer only with its terminating NUL counted.
@@ -63,7 +69,90 @@ void wifi_join() {
   esp_wifi_sta_wpa2_ent_set_ttls_phase2_method(e.inner == "pap" ? ESP_EAP_TTLS_PHASE2_PAP
                                                                  : ESP_EAP_TTLS_PHASE2_MSCHAPV2);
   esp_wifi_sta_wpa2_ent_enable();
-  WiFi.begin(ssid.c_str());
+  WiFi.begin(n.ssid.c_str());
+}
+
+void wifi_join() {
+  hook_events();
+  auto nets = store::wifi_nets();
+  s_count = nets.size();
+  s_rounds = 0;
+  if (nets.empty()) {
+    s_state = S_IDLE;
+    return;
+  }
+  begin_net(nets[0]);
+}
+
+bool wifi_join(const String& ssid) {
+  hook_events();
+  auto nets = store::wifi_nets();
+  for (auto& n : nets) {
+    if (n.ssid != ssid) continue;
+    s_count = nets.size();
+    s_rounds = 0;
+    begin_net(n);
+    return true;
+  }
+  return false;
+}
+
+void wifi_poll() {
+  if (s_state == S_IDLE) return;
+  const uint32_t now = millis();
+  if (s_state != S_SCANNING && WiFi.status() == WL_CONNECTED) {
+    if (s_state != S_CONNECTED) {
+      s_state = S_CONNECTED;
+      s_rounds = 0;
+      store::wifi_used(WiFi.SSID());
+    }
+    return;
+  }
+  if (s_state == S_CONNECTED) {  // lost: the library reconnects to it first
+    s_state = S_TRYING;
+    s_since = now;
+    return;
+  }
+  if (s_state == S_TRYING) {
+    if (s_count < 2) return;
+    // Not in range: the driver says so after its own scan (~3 s). Else 10 s for the first
+    // fallback, then a minute between scans while nothing works (scans cost battery).
+    uint32_t wait = s_rounds ? 60000 : s_reason == WIFI_REASON_NO_AP_FOUND ? 3000 : 10000;
+    if (now - s_since < wait) return;
+    // The driver refuses to scan while it is trying to join, and the library's own retry (on the
+    // "not found" event) would start joining again in the middle of the scan and abort it.
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED) {
+      s_since = now - wait + 1000;  // again in a second, now that it has stopped
+      return;
+    }
+    s_state = S_SCANNING;
+    s_since = now;
+    return;
+  }
+  int found = WiFi.scanComplete();
+  // The library calls a scan failed after 6 s, but its result still arrives when it ends (it ends
+  // late when the driver was busy joining): wait for it up to 15 s.
+  if (found < 0 && now - s_since < 15000) return;
+  auto nets = store::wifi_nets();
+  s_count = nets.size();
+  int best = -1, best_rssi = -1000;
+  for (int i = 0; i < found; ++i) {
+    String ssid = WiFi.SSID(i);
+    for (int j = 0; j < (int)nets.size(); ++j)
+      if (nets[j].ssid == ssid && WiFi.RSSI(i) > best_rssi) {
+        best = j;
+        best_rssi = WiFi.RSSI(i);
+      }
+  }
+  WiFi.scanDelete();
+  ++s_rounds;
+  if (nets.empty()) {
+    s_state = S_IDLE;
+    return;
+  }
+  begin_net(nets[best >= 0 ? best : 0]);  // none in range: the most recent again (it may be hidden)
 }
 
 int wifi_last_reason() { return s_reason; }

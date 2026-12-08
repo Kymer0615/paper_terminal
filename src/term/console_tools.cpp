@@ -255,10 +255,13 @@ void Console::update_cover_auto() {
   pump();
   view_->flush();
   if (WiFi.status() != WL_CONNECTED) {
-    String ssid, pass;
-    if (store::wifi(ssid, pass)) {
+    if (!store::wifi_nets().empty()) {
       wifi_join();
-      for (uint32_t t0 = millis(); WiFi.status() != WL_CONNECTED && millis() - t0 < 8000;) delay(100);
+      // 15 s: time for one fallback to another saved network when the last one is not around.
+      for (uint32_t t0 = millis(); WiFi.status() != WL_CONNECTED && millis() - t0 < 15000;) {
+        wifi_poll();
+        delay(100);
+      }
     }
     if (WiFi.status() != WL_CONNECTED) { vt_->print("no WiFi: keeping the last cover\r\n"); pump(); return; }
   }
@@ -287,6 +290,12 @@ void Console::cover_preview(bool lock_cover, const char* done) {
 void Console::cmd_cover(const std::vector<String>& a) {
   if (!disp_) return;
   if (a.size() < 2) {
+    // What poweroff would show (with the lock on: the lock cover), then where it comes from.
+#if PT_LOCK
+    cover_preview(lock::enabled(), "");
+#else
+    cover_preview(false, "");
+#endif
     bool has = flash_fs() && LittleFS.exists(COVER_FILE);
     String src = store::cover_auto();
     vt_->printf("power-off cover: %s\r\n", has ? "custom picture" : "default card");
@@ -298,18 +307,19 @@ void Console::cmd_cover(const std::vector<String>& a) {
 #endif
     vt_->print("cover <picture | host:picture>   set it (JPEG/PNG/WebP)\r\n"
                "cover auto <host:picture> | off  fetch it again at every poweroff\r\n"
-               "cover show | cover off           preview / back to the default card\r\n");
+               "cover off                        back to the default card\r\n");
 #if PT_LOCK
-    vt_->print("cover lock <picture | host:picture> | show | off   the cover while the lock is on\r\n");
+    vt_->print("cover lock [<picture | host:picture> | off]   the cover while the lock is on\r\n");
 #endif
     return;
   }
 #if PT_LOCK
   if (a[1] == "lock") {
     if (a.size() < 3) {
+      cover_preview(true, "");
       bool has_lock = flash_fs() && LittleFS.exists(LOCK_COVER_FILE);
       vt_->printf("lock cover: %s\r\n", has_lock ? "custom picture" : "default card");
-      vt_->print("cover lock <picture | host:picture> | show | off\r\n");
+      vt_->print("cover lock <picture | host:picture> | off\r\n");
       return;
     }
     if (a[2] == "off") {

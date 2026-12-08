@@ -6,9 +6,15 @@
 
 namespace term {
 
-// Joins the saved network (nothing saved: nothing happens). Used at boot, by "wifi" and before the
-// cover update at power-off. Reconnects after a drop are done by the WiFi library.
+// Joins the most recently joined saved network (nothing saved: nothing happens). Used at boot and
+// before the cover update at power-off. With several saved, wifi_poll moves on to the strongest
+// one in range when that one is not around. Reconnects after a drop are done by the WiFi library.
 void wifi_join();
+// Joins this saved network now (false: not saved).
+bool wifi_join(const String& ssid);
+// Called from the main loop: notes the network joined (it becomes the most recent) and falls back
+// to another saved network when the one tried does not connect.
+void wifi_poll();
 
 // Why the last attempt (or the connection) ended: the reason code of the last disconnect since
 // wifi_join, 0 if none; and a short text for it ("" if it has none of its own).

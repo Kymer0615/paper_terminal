@@ -198,6 +198,7 @@ class Console : public SshUi {
   int esc_ = 0;  // escape-sequence parser state
   int wifi_state_ = -1;
   std::vector<String> view_list_;  // last "view" listing, for "view <number>"
+  bool view_opened_ = false;       // the last "view <book>" showed it (else it printed why not)
 };
 
 }  // namespace term

@@ -11,7 +11,7 @@ pt> ssh myserver
 user@myserver:~$ yazi            ← Sixel 预览图片 / PDF
 user@myserver:~$ exit
 [connection closed]
-pt> view 3                       ← 打开 microSD 卡上的第 3 本书
+pt> view                         ← 书架界面：点一本就开始读
 ```
 
 ![阅读器](docs/images/reader.png)
@@ -23,8 +23,9 @@ pt> view 3                       ← 打开 microSD 卡上的第 3 本书
 - [安装](#安装)
 - [快速上手](#快速上手)
 - [命令参考](#命令参考)
-  - [企业 WiFi（eduroam）](#企业-wifieduroam)
   - [Cloudflare Tunnel](#cloudflare-tunnel)
+  - [企业 WiFi（eduroam）](#企业-wifieduroam)
+  - [多个网络](#多个网络)
 - [触摸键盘](#触摸键盘)
 - [屏幕旋转和字号](#屏幕旋转和字号)
 - [图片（Sixel）和 yazi](#图片sixel和-yazi)
@@ -115,9 +116,11 @@ SSH 会话里先回车，再输入 `~.` 断开（和 OpenSSH 一样；`~~` 发�
 `help` 只列出当前固件里编进去的命令；Tab 补全同样如此。
 
 ```
-wifi "<ssid>"                      save and join a network (asks for the password, not shown)
+wifi "<ssid>"                      save and join a network (asks for the password, not shown);
+                                   for a saved one Enter keeps its settings: switch to it now
 wifi -e "<ssid>" [pap]             join a WPA2-Enterprise network such as eduroam (asks for the login)
-wifi                               show the state
+wifi                               show the state and the saved networks
+wifi -d "<ssid>"                   forget a saved network
 scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
 pubkey                             show the public key (screen + QR code + USB serial)
@@ -135,14 +138,14 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [城市 | detect | utc]           时区（交互式搜索，见下）
 date                               当前日期和时间
 statusbar [on|off]                 顶部状态栏：时间、SSH 主机、WiFi、电量
-pomo [start | pause | resume | skip | stop | show | set]   番茄钟，显示在状态栏（见“番茄钟”）
+pomo [start | pause | resume | skip | stop | status | set]   番茄钟，显示在状态栏；只输入 pomo 打开计时器界面
 lock [on | off | now | passcode | clear]   用 PIN 或密码锁屏（见“锁”）
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
 
 full build:
-view [<file> | <name>:<path> | <n>]   reader: txt/md/epub/cbz/pictures (SD or host), pdf (host)
+view [<file> | <dir>/ | <name>:<path> | <n>]   reader: txt/md/epub/cbz/pictures (SD or host), pdf (host); plain view: the books screen
 web [<address> | <search words>]      text web browser (plain web: last page)
 ping <host> [n] | nslookup <name>     network checks (Ctrl-C stops; saved host names work)
 scp [-r] <host>:<path> [sd path]      download to the microSD card (default: current directory)
@@ -151,11 +154,11 @@ scp <host1>:<path> <host2>:[path]     copy between hosts through the device's me
 wget <url> [sd path]                  download to the microSD card (https without certificate checks)
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
-cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG/WebP)
-cover lock [<picture> | <host>:<picture> | show | off]   锁开着时关机改用的封面
+cover [<picture> | <host>:<picture> | off]   power-off cover picture (JPEG/PNG/WebP); plain cover: preview
+cover lock [<picture> | <host>:<picture> | off]   锁开着时关机改用的封面
 ```
 
-命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）。
+命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）；引号只在词首才起作用，`it's` 这样的撇号会原样保留。
 
 ### Cloudflare Tunnel
 
@@ -189,8 +192,12 @@ connected, 10.12.34.56
 - **认证方式**：默认支持 PEAP，以及内层为 MSCHAPv2 的 EAP-TTLS（用哪个由服务器决定）。内层是 PAP 的 TTLS 要加 `pap`：`wifi -e eduroam pap`。不支持只用证书登录的 EAP-TLS。
 - **CA 证书**：学校或机构的 eduroam / IT 说明页会写明（或提供下载）给 RADIUS 服务器签名的 CA。把它放到 microSD 卡上（PEM 或 DER 都行）并输入路径。证书会和设置一起保存，之后不再需要卡。不给 CA 时不会校验服务器，同名的假热点可能骗到密码，命令会给出警告。只校验证书是否由这个 CA 签发，不校验证书里的服务器名（框架自带的 supplicant 做不到），所以机构自建的私有 CA 比公共 CA 更安全。
 - **外层身份**：在 TLS 隧道建立之前以明文发送。很多机构建议填 `anonymous@<realm>`；直接回车就用用户名。
-- `wifi` 显示保存的登录信息（不显示密码）、是否校验服务器，没连上时还显示最近的错误。用 `wifi "<ssid>"` 换回个人网络。
+- `wifi` 显示保存的登录信息（不显示密码）、是否校验服务器，没连上时还显示最近的错误。它和其他网络一起保存（见下一节）。
 - 只能连 2.4 GHz 的接入点。
+
+### 多个网络
+
+用 `wifi` 或 `wifi -e` 连过的网络都会保存（最多 20 个），按最近连上的顺序排。开机先连最近用过的那个；它不在范围内（或 10 秒内没连上）时，扫描一次，连信号最强的已保存网络；一个都不在时每分钟再找一次。`wifi` 列出全部（`*` 是当前连着的）；`wifi "<ssid>"` 后在密码提示处直接回车，就立即切到这个已保存的网络；`wifi -d "<ssid>"` 删除一个。
 
 ### 时区
 
@@ -258,7 +265,8 @@ date               当前日期、时间和时区
 ## 阅读器（view）
 
 - 支持 `.txt`、`.md`、`.epub`、`.cbz`、图片（`.jpg`/`.png`/`.webp`，翻页就是同一目录里的上一张/下一张），文件放在 microSD 卡（FAT32）或已保存的 SSH 主机上；`.pdf` 只能在 SSH 主机上（由主机渲染）。
-  - `view`：先列出最近读过的书，再列出当前目录（没 `cd` 过就是 `/books`，没有就根目录）里的书；`view 3` 打开第 3 本；`view 漫画/` 列子目录。
+  - `view`：打开全屏书架，先是最近读过的书，再是当前目录（没 `cd` 过就是 `/books`，没有就根目录）里的书。点一本开始读（也可以用方向键和回车），点文件夹就进入。关掉书会回到书架，点 Close 回到命令行。
+  - `view 漫画/`：在终端里列出目录；之后 `view 3` 打开第 3 项。
   - `view 三体.txt`：先找当前目录，再找 `/books/三体.txt`、`/三体.txt`。
   - `view myserver:~/Books/`：列出主机 `myserver`（`host add` 保存的名字，跳板机照常生效）上的目录；`view myserver:~/Books/a.epub` 打开。
 - txt 可以是 UTF-8、带 BOM 的 UTF-16 或 GBK/GB18030（自动识别）。“第一章……”“第三回……”这样的行当作章节标题，另起一页；Project Gutenberg 那种硬换行的英文会重新排版。
@@ -339,25 +347,25 @@ date               当前日期、时间和时区
 
 - `poweroff`（或 `shutdown`、`off`）：先显示封面，再切断电池电源；插着 USB 时板子关不掉，就进深度睡眠待机，封面留在屏幕上，再按电源键开机。
 - **电源键 = 开关机**：PaperS3 的电源键软件读不到，运行中按下会让整机断电重启。固件在 NVS 里记一个“运行中”标记，开机时发现标记还在、而且是上电复位，就当作按了电源键：显示封面后关机。副作用：电池耗尽后第一次开机会先完成这次“关机”，需要再按一次电源键。`status` 的 “last boot” 显示上次开机的原因。
-- `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG/WebP，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；`cover show` 预览，`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。
+- `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG/WebP，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；只输入 `cover` 会预览关机时显示的画面（按任意键关闭），然后说明来源；`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。
 - `cover auto myserver:~/cover.png`：每次 `poweroff` 时，设备会通过 SSH 从这台已保存主机的这个路径读取图片作为封面（最多约 15 秒）；读取失败就沿用上一张。那张图片怎么更新由你自己决定。`cover auto off` 关闭。按电源键关机也一样会更新（要先重新连 WiFi，所以稍慢一些）。
 - [锁](#锁)开着时，关机改为显示**锁屏封面**，并且跳过 `cover auto`，锁着的设备不会露出普通封面的内容。`cover lock <图片>` 或 `cover lock myserver:~/pic.jpg` 设置它（和封面一样存在闪存里，单独一个文件），`cover lock show` 预览，`cover lock off` 恢复默认卡片。锁关着时一切照旧。`cover` 会同时显示两者的状态。
 
 ## 番茄钟
 
 ```
-pomo                 状态、今天完成的个数和设置（也可以写 pomodoro）
+pomo                 全屏计时器（也可以写 pomodoro）
+pomo status          状态、今天完成的个数和设置
 pomo start [分钟]    开始一个工作时段（默认 25 分钟；给了分钟数只对这一次有效）
 pomo pause | resume  暂停 | 继续
 pomo skip            立即结束当前阶段，进入下一个
 pomo stop            停止
-pomo show            全屏计时器
 pomo set 25 5 15 4   工作、短休息、长休息（分钟），每几个工作时段后长休息
 pomo sound on|off    每个阶段结束时蜂鸣（默认开）
 ```
 
 - 计时在后台进行：控制台、SSH 会话里、锁屏后面都一样。状态栏显示阶段、剩余分钟和第几个时段，例如 `work 24m 2/4`。一个阶段结束后自动开始下一个：蜂鸣器响（工作结束 3 声高音，休息结束 2 声低音），状态栏上的框变黑 20 秒，控制台里打印一行提示。
-- `pomo show`：大号 `mm:ss`、进度条、结束时间和四个触摸按钮（Start/Pause/Resume、Skip、Stop、Close）。按键：空格暂停/继续，`s` 跳过，`x` 停止，`q` 或 Esc 关闭；关闭后计时继续。阶段切换时整屏闪一下。
+- `pomo`：大号 `mm:ss`、进度条、结束时间和四个触摸按钮（Start/Pause/Resume、Skip、Stop、Close）。按键：空格暂停/继续，`s` 跳过，`x` 停止，`q` 或 Esc 关闭；关闭后计时继续。阶段切换时整屏闪一下。
 - 每天完成的工作时段按日期计数（存在 NVS）。计时本身只在内存里：关机或待机后停止。
 
 ## 锁
@@ -467,7 +475,7 @@ python3 tools/mkfont.py --all --preview /tmp/preview.png
 - **按电源键后先关机了**：这是设计行为（见[电源键](#电源键关机和封面)）；电池耗尽后第一次开机需要再按一次。
 - **`ssh` 提示主机密钥变了**：确认服务器确实换了密钥后 `forget host:port`，再连一次。
 - **服务器拒绝认证**：检查 `pubkey` 的整行是否加进了 `authorized_keys`（一行，不能断开）；只支持公钥认证，不支持密码登录。
-- **WiFi**：只支持 2.4 GHz。支持个人网络（WPA/WPA2/WPA3 密码）和用户名加密码登录的 WPA2-Enterprise 网络（见[企业 WiFi](#企业-wifieduroam)）；不支持需要网页登录的网络。`wifi` 查看状态和最近的错误，`scan` 列出网络。
+- **WiFi**：只支持 2.4 GHz。支持个人网络（WPA/WPA2/WPA3 密码）和用户名加密码登录的 WPA2-Enterprise 网络（见[企业 WiFi](#企业-wifieduroam)）；不支持需要网页登录的网络。`wifi` 查看状态、已保存的网络和最近的错误，`scan` 列出网络。
 - **https 不校验证书**（`wget`、`web`）：设备上没有 CA 证书库，只适合看公开内容，不要用来下载需要保证完整性的东西。SSH 不受影响（主机密钥有检查）。
 - **时钟**：时间来自 NTP，连上 WiFi 后才有；默认 UTC，用 `tz` 设置时区（见[时区](#时区)）。
 - **残影**：Fn 页的 Rfsh 或 `refresh` 闪屏全刷；`epd 20` 之类加长帧周期会更干净但更慢。

@@ -211,7 +211,7 @@ void Console::cmd_pomodoro(const std::vector<String>& a) {
       return;
     }
     pomo::start(m);
-    vt_->printf("work %d min (%d/%d); pomo show for the big timer\r\n", m ? m : c.work, pomo::set_done() + 1, c.every);
+    vt_->printf("work %d min (%d/%d); pomo for the big timer\r\n", m ? m : c.work, pomo::set_done() + 1, c.every);
   } else if (sub == "stop") {
     pomo::stop();
     vt_->print("stopped\r\n");
@@ -226,7 +226,7 @@ void Console::cmd_pomodoro(const std::vector<String>& a) {
     pomo::skip();
     pomo::take_message();
     vt_->printf("%s: %s\r\n", pomo::phase_name(pomo::phase()), mmss(pomo::left_s()).c_str());
-  } else if (sub == "show") {
+  } else if (!sub.length() || sub == "show") {  // the timer page; its buttons start, pause, skip, stop
     pomo_page();
   } else if (sub == "sound") {
     if (a.size() > 2) {
@@ -253,7 +253,7 @@ void Console::cmd_pomodoro(const std::vector<String>& a) {
     pomo::set_config(c);
     vt_->printf("work %d min, break %d min, long break %d min after every %d (from the next phase)\r\n",
                 c.work, c.brk, c.long_brk, c.every);
-  } else if (!sub.length()) {
+  } else if (sub == "status") {
     pomo::Phase p = pomo::phase();
     if (p == pomo::IDLE) vt_->print("pomodoro: not running\r\n");
     else
@@ -262,9 +262,9 @@ void Console::cmd_pomodoro(const std::vector<String>& a) {
                   pomo::set_done(), c.every);
     vt_->printf("today: %d done; work %d, break %d, long break %d min after every %d; sound %s\r\n",
                 pomo::done_today(), c.work, c.brk, c.long_brk, c.every, c.sound ? "on" : "off");
-    vt_->print("pomo start [min] | pause | resume | skip | stop | show | set <w> [b] [l] [n] | sound on|off\r\n");
+    vt_->print("pomo start [min] | pause | resume | skip | stop | status | set <w> [b] [l] [n] | sound on|off\r\n");
   } else {
-    vt_->print("usage: pomo [start [min] | pause | resume | skip | stop | show | set ... | sound on|off]\r\n");
+    vt_->print("usage: pomo [start [min] | pause | resume | skip | stop | status | set ... | sound on|off]\r\n");
   }
 }
 

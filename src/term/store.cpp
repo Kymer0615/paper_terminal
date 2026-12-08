@@ -41,55 +41,134 @@ static std::vector<String> fields(const String& line) {
   return out;
 }
 
-void begin() { prefs.begin("pt", false); }
+static void migrate_wifi();
 
-bool wifi(String& ssid, String& pass) {
-  ssid = prefs.getString("ssid", "");
-  pass = prefs.getString("pass", "");
-  return ssid.length() > 0;
+void begin() {
+  prefs.begin("pt", false);
+  migrate_wifi();
 }
 
-static void clear_wifi_eap() {
-  for (const char* k : {"weap", "wuser", "wanon", "wca"})
+// WiFi networks: slot i (0..kMaxWifi-1) is "wn<i>" = ssid, password, inner method, username and
+// outer identity separated by \x1f, plus its CA as the blob "wc<i>" (NVS strings stop at 4000
+// bytes). "wslots" lists the used slots as letters ('a' = slot 0), the most recent first.
+static String slot_key(const char* p, int i) { return String(p) + String(i); }
+
+static String wifi_order() {
+  String o = prefs.getString("wslots", ""), out;
+  for (char c : o)
+    if (c >= 'a' && c < 'a' + kMaxWifi && out.indexOf(c) < 0) out += c;
+  return out;
+}
+
+static bool read_slot(int i, WifiNet& n) {
+  String rec = prefs.getString(slot_key("wn", i).c_str(), "");
+  String f[5];
+  int k = 0, start = 0;
+  for (; k < 5; ++k) {
+    int sep = rec.indexOf('\x1f', start);
+    if (sep < 0) sep = rec.length();
+    f[k] = rec.substring(start, sep);
+    start = sep + 1;
+    if (start > (int)rec.length()) { ++k; break; }
+  }
+  if (!f[0].length()) return false;
+  n = WifiNet();
+  n.ssid = f[0];
+  n.pass = f[1];
+  n.eap.inner = f[2];
+  n.eap.user = f[3];
+  n.eap.anon = f[4];
+  String ck = slot_key("wc", i);
+  size_t len = prefs.isKey(ck.c_str()) ? prefs.getBytesLength(ck.c_str()) : 0;
+  if (len && n.eap.inner.length()) {
+    std::vector<char> buf(len + 1, 0);
+    prefs.getBytes(ck.c_str(), buf.data(), len);
+    n.eap.ca = String(buf.data());
+  }
+  return true;
+}
+
+std::vector<WifiNet> wifi_nets() {
+  std::vector<WifiNet> out;
+  WifiNet n;
+  for (char c : wifi_order())
+    if (read_slot(c - 'a', n)) out.push_back(n);
+  return out;
+}
+
+bool find_wifi(const String& ssid, WifiNet& out) {
+  for (auto& n : wifi_nets())
+    if (n.ssid == ssid) { out = n; return true; }
+  return false;
+}
+
+static int slot_of(const String& ssid) {
+  WifiNet n;
+  for (char c : wifi_order())
+    if (read_slot(c - 'a', n) && n.ssid == ssid) return c - 'a';
+  return -1;
+}
+
+bool put_wifi(const WifiNet& n) {
+  String order = wifi_order();
+  int slot = slot_of(n.ssid);
+  if (slot < 0)
+    for (int i = 0; i < kMaxWifi && slot < 0; ++i)
+      if (order.indexOf(char('a' + i)) < 0) slot = i;
+  if (slot < 0) slot = order[order.length() - 1] - 'a';  // full: the least recent one goes
+  String ck = slot_key("wc", slot);
+  const String& ca = n.eap.inner.length() ? n.eap.ca : String();
+  if (ca.length()) {
+    if (prefs.putBytes(ck.c_str(), ca.c_str(), ca.length()) != ca.length()) return false;
+  } else if (prefs.isKey(ck.c_str())) {
+    prefs.remove(ck.c_str());
+  }
+  String rec = n.ssid + '\x1f' + n.pass + '\x1f' + n.eap.inner + '\x1f' + n.eap.user + '\x1f' + n.eap.anon;
+  prefs.putString(slot_key("wn", slot).c_str(), rec);
+  order.replace(String(char('a' + slot)), "");
+  prefs.putString("wslots", String(char('a' + slot)) + order);
+  return true;
+}
+
+bool remove_wifi(const String& ssid) {
+  int slot = slot_of(ssid);
+  if (slot < 0) return false;
+  String order = wifi_order();
+  order.replace(String(char('a' + slot)), "");
+  prefs.putString("wslots", order);
+  for (const char* p : {"wn", "wc"}) {
+    String k = slot_key(p, slot);
+    if (prefs.isKey(k.c_str())) prefs.remove(k.c_str());
+  }
+  return true;
+}
+
+void wifi_used(const String& ssid) {
+  int slot = slot_of(ssid);
+  String order = wifi_order();
+  if (slot < 0 || order[0] == 'a' + slot) return;
+  order.replace(String(char('a' + slot)), "");
+  prefs.putString("wslots", String(char('a' + slot)) + order);
+}
+
+// Before several networks could be saved: one, under "ssid"/"pass" (+ "weap", "wuser", "wanon", "wca").
+static void migrate_wifi() {
+  if (!prefs.isKey("ssid")) return;
+  WifiNet n;
+  n.ssid = prefs.getString("ssid", "");
+  n.pass = prefs.getString("pass", "");
+  n.eap.inner = prefs.getString("weap", "");
+  n.eap.user = prefs.getString("wuser", "");
+  n.eap.anon = prefs.getString("wanon", "");
+  size_t len = prefs.isKey("wca") ? prefs.getBytesLength("wca") : 0;
+  if (len) {
+    std::vector<char> buf(len + 1, 0);
+    prefs.getBytes("wca", buf.data(), len);
+    n.eap.ca = String(buf.data());
+  }
+  for (const char* k : {"ssid", "pass", "weap", "wuser", "wanon", "wca"})
     if (prefs.isKey(k)) prefs.remove(k);
-}
-
-void set_wifi(const String& ssid, const String& pass) {
-  clear_wifi_eap();
-  prefs.putString("ssid", ssid);
-  prefs.putString("pass", pass);
-}
-
-bool wifi_eap(WifiEap& e) {
-  e = WifiEap();
-  e.inner = prefs.getString("weap", "");
-  if (!e.inner.length()) return false;
-  e.user = prefs.getString("wuser", "");
-  e.anon = prefs.getString("wanon", "");
-  size_t n = prefs.isKey("wca") ? prefs.getBytesLength("wca") : 0;
-  if (n) {
-    std::vector<char> buf(n + 1, 0);
-    prefs.getBytes("wca", buf.data(), n);
-    e.ca = String(buf.data());
-  }
-  return true;
-}
-
-bool set_wifi_eap(const String& ssid, const String& pass, const WifiEap& e) {
-  clear_wifi_eap();
-  prefs.putString("ssid", ssid);
-  prefs.putString("pass", pass);
-  prefs.putString("wuser", e.user);
-  prefs.putString("wanon", e.anon);
-  // A blob, not a string: NVS strings stop at 4000 bytes.
-  if (e.ca.length() && prefs.putBytes("wca", e.ca.c_str(), e.ca.length()) != e.ca.length()) {
-    clear_wifi_eap();  // no network saved rather than one that silently skips the server check
-    prefs.remove("ssid");
-    prefs.remove("pass");
-    return false;
-  }
-  prefs.putString("weap", e.inner);  // last: it marks the settings as complete
-  return true;
+  if (n.ssid.length()) put_wifi(n);
 }
 
 String private_key() { return prefs.getString("key", ""); }

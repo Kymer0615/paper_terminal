@@ -591,6 +591,7 @@ static void ui_task(void*) {
     }
 #endif
     poll_imu();
+    wifi_poll();  // another saved network when the one tried is not around
 #if PT_POMODORO
     pomo::tick();  // beeps / moves on when a phase ends; the bar below shows it
 #endif

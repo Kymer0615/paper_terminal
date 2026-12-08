@@ -13,7 +13,7 @@ pt> ssh myserver
 user@myserver:~$ yazi            ← Sixel previews of pictures / PDFs
 user@myserver:~$ exit
 [connection closed]
-pt> view 3                       ← open the 3rd book on the microSD card
+pt> view                         ← the books screen: tap one to read
 ```
 
 ![Reader](docs/images/reader.png)
@@ -25,8 +25,9 @@ pt> view 3                       ← open the 3rd book on the microSD card
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Command reference](#command-reference)
-  - [Enterprise WiFi (eduroam)](#enterprise-wifi-eduroam)
   - [Cloudflare Tunnel](#cloudflare-tunnel)
+  - [Enterprise WiFi (eduroam)](#enterprise-wifi-eduroam)
+  - [Several networks](#several-networks)
 - [Touch keyboard](#touch-keyboard)
 - [Screen rotation and font size](#screen-rotation-and-font-size)
 - [Pictures (Sixel) and yazi](#pictures-sixel-and-yazi)
@@ -117,9 +118,11 @@ In an SSH session, press Enter and then type `~.` to disconnect (as in OpenSSH; 
 `help` lists only the commands compiled into the current firmware; so does Tab completion.
 
 ```
-wifi "<ssid>"                      save and join a network (asks for the password, not shown)
+wifi "<ssid>"                      save and join a network (asks for the password, not shown);
+                                   for a saved one Enter keeps its settings: switch to it now
 wifi -e "<ssid>" [pap]             join a WPA2-Enterprise network such as eduroam (asks for the login)
-wifi                               show the state
+wifi                               show the state and the saved networks
+wifi -d "<ssid>"                   forget a saved network
 scan                               list networks
 keygen [-f]                        create the device ed25519 key (-f replaces it)
 pubkey                             show the public key (screen + QR code + USB serial)
@@ -137,14 +140,14 @@ history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: se
 tz [city | detect | utc]           time zone (interactive search, see below)
 date                               current date and time
 statusbar [on|off]                 status bar at the top: time, SSH host, WiFi, battery
-pomo [start | pause | resume | skip | stop | show | set]   pomodoro timer in the status bar (see Pomodoro)
+pomo [start | pause | resume | skip | stop | status | set]   pomodoro timer in the status bar; plain pomo: the timer page
 lock [on | off | now | passcode | clear]   screen lock with a PIN or password (see Lock)
 poweroff | shutdown | off          power off (shows the cover; on USB power: standby)
 status                             battery, WiFi, memory, last boot, font, rotation, device key
 clear | refresh | reboot           clear the screen / flashing clean redraw / restart
 
 full build:
-view [<file> | <name>:<path> | <n>]   reader: txt/md/epub/cbz/pictures (SD or host), pdf (host)
+view [<file> | <dir>/ | <name>:<path> | <n>]   reader: txt/md/epub/cbz/pictures (SD or host), pdf (host); plain view: the books screen
 web [<address> | <search words>]      text web browser (plain web: last page)
 ping <host> [n] | nslookup <name>     network checks (Ctrl-C stops; saved host names work)
 scp [-r] <host>:<path> [sd path]      download to the microSD card (default: current directory)
@@ -153,11 +156,11 @@ scp <host1>:<path> <host2>:[path]     copy between hosts through the device's me
 wget <url> [sd path]                  download to the microSD card (https without certificate checks)
 cd pwd ls cat cp mv rm mkdir df       files on the microSD card
 clip [text | clear]                   show / set / clear the clipboard
-cover [<picture> | <host>:<picture> | show | off]   power-off cover picture (JPEG/PNG/WebP)
-cover lock [<picture> | <host>:<picture> | show | off]   cover shown instead while the lock is on
+cover [<picture> | <host>:<picture> | off]   power-off cover picture (JPEG/PNG/WebP); plain cover: preview
+cover lock [<picture> | <host>:<picture> | off]   cover shown instead while the lock is on
 ```
 
-Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`).
+Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`); a quote counts only at the start of a word, so `it's` keeps its apostrophe.
 
 ### Cloudflare Tunnel
 
@@ -191,8 +194,12 @@ connected, 10.12.34.56
 - **Method**: PEAP and EAP-TTLS with MSCHAPv2 inside work by default (the server picks which). For TTLS with PAP inside, add `pap`: `wifi -e eduroam pap`. Certificate-only logins (EAP-TLS) are not supported.
 - **CA certificate**: your institution's eduroam / IT pages name or offer the CA that signed its RADIUS server certificate. Put it on the microSD card (PEM or DER) and give its path; it is stored with the settings, so the card is not needed later. Without one, the server is not checked and a fake access point with the same name could capture the password: the command warns about this. The server name in the certificate is not checked (the framework's supplicant cannot), only that the CA signed it; a private CA (as many institutions use) is therefore safer than a public one.
 - **Outer identity**: sent unencrypted before the TLS tunnel. Many institutions recommend `anonymous@<realm>`; Enter uses the username.
-- `wifi` shows the saved login (not the password), whether the server is checked and, when not connected, the last error. `wifi "<ssid>"` switches back to a personal network.
+- `wifi` shows the saved login (not the password), whether the server is checked and, when not connected, the last error. It is saved next to your other networks (see below).
 - Only 2.4 GHz access points can be used.
+
+### Several networks
+
+Every network you join with `wifi` or `wifi -e` is kept (up to 20), the most recently joined first. At power-on the device joins the most recent one; when that one is not in range (or does not connect within 10 s) it scans and joins the strongest saved network it can see, and while none is around it looks again every minute. `wifi` lists them (`*` marks the one connected); `wifi "<ssid>"` and Enter at the password prompt switches to a saved one now; `wifi -d "<ssid>"` forgets one.
 
 ### Time zone
 
@@ -263,7 +270,8 @@ The device has one clipboard: touch selections and remote programs writing with 
 ## Reader (view)
 
 - Supports `.txt`, `.md`, `.epub`, `.cbz` and pictures (`.jpg`/`.png`/`.webp`; paging moves to the previous/next picture in the same directory), stored on the microSD card (FAT32) or on a saved SSH host; `.pdf` works only from an SSH host (the host renders it).
-  - `view`: lists recently read books first, then the books in the current directory (`/books` if you have not used `cd`, or the root if that does not exist); `view 3` opens the 3rd one; `view comics/` lists a subdirectory.
+  - `view`: a full-screen books screen: the recently read books first, then the books in the current directory (`/books` if you have not used `cd`, or the root if that does not exist). Tap one to read it (or use the arrows and Enter); folders open in place. Closing a book comes back to this screen; Close returns to the console.
+  - `view comics/`: lists a directory on the terminal instead; `view 3` then opens the 3rd entry.
   - `view novel.txt`: looks in the current directory first, then for `/books/novel.txt` and `/novel.txt`.
   - `view myserver:~/Books/`: lists a directory on the host `myserver` (a name saved with `host add`; jump hosts work as usual); `view myserver:~/Books/a.epub` opens a book there.
 - txt can be UTF-8, UTF-16 with a BOM, or GBK/GB18030 (detected automatically). Lines like "第一章……" or "第三回……" (Chinese chapter headings) are treated as chapter titles and start a new page; hard-wrapped English text such as Project Gutenberg books is reflowed.
@@ -344,25 +352,25 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 
 - `poweroff` (or `shutdown`, `off`): shows the cover, then cuts the battery power. On USB power the board cannot switch off, so it goes into deep-sleep standby with the cover left on screen; press the power button to start again.
 - **The power button switches on and off**: software cannot read the PaperS3's power button, and pressing it while running cuts power and resets the whole device. The firmware keeps a "running" mark in NVS; if the mark is still set at boot and the reset was a power-on reset, this is taken as a power button press: the cover is shown and the device switches off. Side effect: the first start after the battery ran flat first completes this "power off", so press the power button once more. `status` shows the reason for the last boot under "last boot".
-- `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG/WebP, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; `cover show` previews it, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.
+- `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG/WebP, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; plain `cover` previews what power-off will show (any key closes it) and then says where it comes from, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.
 - `cover auto myserver:~/cover.png`: at every `poweroff` the device reads the picture at that path on the saved host (over SSH, at most about 15 s) and uses it as the cover; if that fails, the previous cover stays. Keep the picture there up to date however you like. `cover auto off` stops it. The power button does the same (it takes a little longer, as WiFi has to reconnect first).
 - While the [lock](#lock) is on, power off shows the **lock cover** instead and `cover auto` is skipped, so a locked device never shows the normal cover's content. `cover lock <picture>` or `cover lock myserver:~/pic.jpg` sets it (stored like the cover, in its own file), `cover lock show` previews it, `cover lock off` goes back to the default card. With the lock off, nothing changes. `cover` shows both.
 
 ## Pomodoro
 
 ```
-pomo                 state, today's count and the settings (pomodoro works too)
+pomo                 full-screen timer (pomodoro works too)
+pomo status          state, today's count and the settings
 pomo start [min]     start a work session (default 25 min; min: this session only)
 pomo pause | resume
 pomo skip            end the current phase now and go to the next
 pomo stop
-pomo show            full-screen timer
 pomo set 25 5 15 4   work, break, long break (minutes), long break after every N sessions
 pomo sound on|off    beep at the end of each phase (default on)
 ```
 
 - The timer runs in the background, on the console, in an SSH session and behind the lock screen. The status bar shows the phase, minutes left and session, e.g. `work 24m 2/4`. When a phase ends, the next starts by itself: the buzzer beeps (3 high beeps when work ends, 2 lower ones when a break ends), the status bar box turns black for 20 seconds, and the console prints a line.
-- `pomo show`: big `mm:ss`, a progress bar, the end time and four touch buttons (Start/Pause/Resume, Skip, Stop, Close). Keys: space pauses or resumes, `s` skips, `x` stops, `q` or Esc closes; the timer keeps running after Close. The page flashes once when a phase changes.
+- `pomo`: big `mm:ss`, a progress bar, the end time and four touch buttons (Start/Pause/Resume, Skip, Stop, Close). Keys: space pauses or resumes, `s` skips, `x` stops, `q` or Esc closes; the timer keeps running after Close. The page flashes once when a phase changes.
 - Finished work sessions are counted per day (by the clock; NVS). The timer itself is kept in RAM only: power off or standby stops it.
 
 ## Lock
@@ -472,7 +480,7 @@ For an overview of the code, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - **Pressing the power button switches the device off first**: this is by design (see [Power button](#power-button-power-off-and-cover)); after the battery ran flat, the first start needs one more press.
 - **`ssh` says the host key changed**: once you are sure the server really changed its key, run `forget host:port` and connect again.
 - **The server rejects authentication**: check that the whole line from `pubkey` was added to `authorized_keys` (one line, not broken). Only public-key authentication is supported, no password login.
-- **WiFi**: 2.4 GHz only. Personal (WPA/WPA2/WPA3 password) and WPA2-Enterprise networks with a username and password ([eduroam](#enterprise-wifi-eduroam)); no captive-portal (web login) networks. `wifi` shows the state and the last error, `scan` lists networks.
+- **WiFi**: 2.4 GHz only. Personal (WPA/WPA2/WPA3 password) and WPA2-Enterprise networks with a username and password ([eduroam](#enterprise-wifi-eduroam)); no captive-portal (web login) networks. `wifi` shows the state, the saved networks and the last error, `scan` lists networks.
 - **https certificates are not checked** (`wget`, `web`): the device has no CA certificate store, so use it for public content only, not for downloads whose integrity matters. SSH is not affected (host keys are checked).
 - **Clock**: the time comes from NTP and is only available once WiFi is connected; the default is UTC, set the time zone with `tz` (see [Time zone](#time-zone)).
 - **Ghosting**: Rfsh on the Fn page or `refresh` does a flashing full refresh; a longer frame period such as `epd 20` is cleaner but slower.

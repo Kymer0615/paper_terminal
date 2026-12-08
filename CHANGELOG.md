@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- WiFi keeps every network joined (up to 20), not only the last one: at power-on the most recent is joined, and when it is not in range a scan picks the strongest saved one. `wifi` lists them, `wifi "<ssid>"` with Enter at the password prompt switches to a saved one, `wifi -d "<ssid>"` forgets one. The single saved network of earlier versions is carried over.
+- `scan` found nothing while the device kept trying to join a saved network out of range (the driver refuses to scan then): it now stops that attempt for the scan and joins again afterwards.
+- Console arguments: an apostrophe inside a word was taken for an opening quote and dropped, so a pasted `wifi Bob's_WiFi` saved `Bobs_WiFi`. Quotes now group words only at the start of a word, and a quote never closed is kept as typed.
+- Falling back to another saved network never happened: the library calls an async scan failed after 6 s, and the scan takes a little longer while the driver is busy joining. The result is now awaited (up to 15 s), and the library's own reconnect is paused during the scan so it cannot abort it.
+- Touch keyboard: Enter (and Backspace, Esc) did nothing while Shift was on, e.g. locked for capitals: libvterm sent them as CSI-u sequences, which neither the console nor shells read. They are now sent as plain characters.
+- Plain `view` opens a full-screen books screen (recently read, then the books on the card; closing a book comes back to it); plain `pomo` opens the timer page (the text summary is `pomo status`); plain `cover` previews the cover before describing it. `view <dir>/` still lists on the terminal; `pomo show` and `cover show` still work.
+
 - mbedTLS allocations of 4 KB and more (TLS record buffers) now come from PSRAM: the framework build puts them all in internal RAM, which left an SSH session inside a TLS tunnel without the internal block the AES hardware needs (`esp-aes: Failed to allocate memory`). Small allocations stay internal.
 - SSH through a Cloudflare Tunnel without cloudflared: `host add <name> user@<hostname> via cloudflare` (and `ssh user@host via cloudflare`) opens a WebSocket to `https://<hostname>` and runs SSH inside it, like `cloudflared access ssh`. `host token <name>` stores a Cloudflare Access service token for hostnames behind Access. Works for `ssh`, `scp`, `view` and `cover auto`; not combined with a jump host yet.
 - Touch keyboard: the `@` key on the 123 page typed nothing (its action "@" was taken for one of the keyboard's own "@NAME" functions).

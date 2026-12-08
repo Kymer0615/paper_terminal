@@ -20,16 +20,25 @@ struct Host {
 
 void begin();
 
-bool wifi(String& ssid, String& pass);
-void set_wifi(const String& ssid, const String& pass);  // a personal (or open) network
-// WPA2-Enterprise (802.1X, e.g. eduroam): `inner` is "mschapv2" (PEAP, or TTLS with MSCHAPv2) or
-// "pap" (TTLS-PAP); `anon` is the outer identity ("" = the username); `ca` the server's CA as PEM
-// ("" = the server is not checked). For a personal network `inner` is "".
+// Saved WiFi networks, up to kMaxWifi, the most recently joined first. A personal (or open) network
+// has an empty eap.inner. WPA2-Enterprise (802.1X, e.g. eduroam): `inner` is "mschapv2" (PEAP, or
+// TTLS with MSCHAPv2) or "pap" (TTLS-PAP); `anon` is the outer identity ("" = the username); `ca` the
+// server's CA as PEM ("" = the server is not checked).
 struct WifiEap {
   String inner, user, anon, ca;
 };
-bool wifi_eap(WifiEap& e);  // false: the saved network is not an enterprise one
-bool set_wifi_eap(const String& ssid, const String& pass, const WifiEap& e);  // false: the CA did not fit, nothing saved
+struct WifiNet {
+  String ssid, pass;
+  WifiEap eap;
+};
+constexpr int kMaxWifi = 20;  // each is ~150 bytes of the 20 KB settings storage, more with a CA
+std::vector<WifiNet> wifi_nets();
+bool find_wifi(const String& ssid, WifiNet& out);
+// Adds the network (or replaces the one with that SSID) as the most recent; with kMaxWifi saved
+// the least recent one makes room. False: no room in the settings storage for its CA, nothing changed.
+bool put_wifi(const WifiNet& n);
+bool remove_wifi(const String& ssid);
+void wifi_used(const String& ssid);  // joined: it becomes the most recent
 
 String private_key();  // OpenSSH private key text, empty if none
 void set_private_key(const String& key);
