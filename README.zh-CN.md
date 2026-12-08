@@ -158,7 +158,7 @@ cover [<picture> | <host>:<picture> | off]   power-off cover picture (JPEG/PNG/W
 cover lock [<picture> | <host>:<picture> | off]   锁开着时关机改用的封面
 ```
 
-命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令、保存的主机名（`myserver:`）和 microSD 卡路径，候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）；引号只在词首才起作用，`it's` 这样的撇号会原样保留。
+命令行编辑：←/→、Home/End、Ctrl-A/E/B/F/K/U/W、Ctrl-L 清屏；Tab 补全命令，再按命令补全它自己的参数：子命令（`rotate`、`pomo`、`lock` 等）、`wifi` 的已存网络、`ssh`/`host` 的主机、`view` 最近读过的书、`scp` 的 `主机:` 和卡上路径、文件命令的卡上路径，其余命令补全以前在同一位置输入过的内容（来自历史）；候选多时再按 Tab 出菜单。参数里有空格时用引号或反斜杠（`wifi "My Network"`）；引号只在词首才起作用，`it's` 这样的撇号会原样保留。
 
 ### Cloudflare Tunnel
 
@@ -172,7 +172,7 @@ pt> ssh home
 - 端口不起作用（SSH 最终连到哪里由隧道的 ingress 规则决定），只用来记录保存的主机密钥。
 - 不校验 https 证书（设备上没有 CA 证书库）。SSH 自己的主机密钥校验（首次确认）照样能发现中间人。
 - 如果这个域名开了 **Cloudflare Access**，设备做不了浏览器登录：在 Cloudflare Zero Trust 里建一个 service token，在应用的策略里允许它（动作选 *Service Auth*），再用 `host token home` 保存（会问 client ID 和 secret，secret 不显示）。`host token home clear` 删除。没开 Access 就不需要 token。
-- `scp`、`view 主机:路径` 和 `cover auto` 用法一样。暂时不支持跳板机和隧道组合使用。
+- `scp`、`view 主机:路径` 和 `cover auto` 用法一样。隧道后面的主机可以当其他主机的跳板机，比如只有它能访问的内网机器（ZeroTier、Tailscale、局域网）：`host add desk user@10.147.17.5 via myserver`。经 cloudflare 连接的主机自己不能再设跳板机。
 - 不开 Access 时，任何知道域名的人都能连到你的 sshd：只允许密钥登录（`PasswordAuthentication no`）。sshd 看到的所有连接都来自本机的 cloudflared，所以 fail2ban 这类按 IP 封禁的工具在这里没用。
 
 ### 企业 WiFi（eduroam）
@@ -184,13 +184,14 @@ pt> wifi -e eduroam
 username (often the full address, user@example.edu): user@example.edu
 password (not shown):
 outer identity, e.g. anonymous@example.edu (Enter: the username): anonymous@example.edu
-CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): /eduroam-ca.pem
+CA certificate: a .pem/.crt/.cer file on the microSD card, or paste the PEM text
+and an empty line (Enter: none): /eduroam-ca.pem
 joining eduroam ... (q: stop waiting)
 connected, 10.12.34.56
 ```
 
 - **认证方式**：默认支持 PEAP，以及内层为 MSCHAPv2 的 EAP-TTLS（用哪个由服务器决定）。内层是 PAP 的 TTLS 要加 `pap`：`wifi -e eduroam pap`。不支持只用证书登录的 EAP-TLS。
-- **CA 证书**：学校或机构的 eduroam / IT 说明页会写明（或提供下载）给 RADIUS 服务器签名的 CA。把它放到 microSD 卡上（PEM 或 DER 都行）并输入路径。证书会和设置一起保存，之后不再需要卡。不给 CA 时不会校验服务器，同名的假热点可能骗到密码，命令会给出警告。只校验证书是否由这个 CA 签发，不校验证书里的服务器名（框架自带的 supplicant 做不到），所以机构自建的私有 CA 比公共 CA 更安全。
+- **CA 证书**：学校或机构的 eduroam / IT 说明页会写明（或提供下载）给 RADIUS 服务器签名的 CA。把它放到 microSD 卡上（PEM 或 DER 都行）并输入路径，或者直接粘贴 PEM 文本（`-----BEGIN CERTIFICATE-----` ……）再加一个空行，比如通过 USB 串口粘贴。证书会和设置一起保存，之后不再需要卡。无法解析的证书（不完整、损坏）会被拒绝。不给 CA 时不会校验服务器，同名的假热点可能骗到密码，命令会给出警告。只校验证书是否由这个 CA 签发，不校验证书里的服务器名（框架自带的 supplicant 做不到），所以机构自建的私有 CA 比公共 CA 更安全。
 - **外层身份**：在 TLS 隧道建立之前以明文发送。很多机构建议填 `anonymous@<realm>`；直接回车就用用户名。
 - `wifi` 显示保存的登录信息（不显示密码）、是否校验服务器，没连上时还显示最近的错误。它和其他网络一起保存（见下一节）。
 - 只能连 2.4 GHz 的接入点。
@@ -265,14 +266,14 @@ date               当前日期、时间和时区
 ## 阅读器（view）
 
 - 支持 `.txt`、`.md`、`.epub`、`.cbz`、图片（`.jpg`/`.png`/`.webp`，翻页就是同一目录里的上一张/下一张），文件放在 microSD 卡（FAT32）或已保存的 SSH 主机上；`.pdf` 只能在 SSH 主机上（由主机渲染）。
-  - `view`：打开全屏书架，先是最近读过的书，再是当前目录（没 `cd` 过就是 `/books`，没有就根目录）里的书。点一本开始读（也可以用方向键和回车），点文件夹就进入。关掉书会回到书架，点 Close 回到命令行。
+  - `view`：打开全屏书架，先是最近读过的书，再是当前目录（没 `cd` 过就是 `/books`，没有就根目录）里的书。点一本开始读（也可以用方向键和回车），点文件夹就进入。按住一本最近读过的书（或按 `d`）可把它从列表里移除，文件和阅读位置都保留。`Aa` 打开排版设置（包括旋转）。关掉书会回到书架，点 Close 回到命令行。
   - `view 漫画/`：在终端里列出目录；之后 `view 3` 打开第 3 项。
   - `view 三体.txt`：先找当前目录，再找 `/books/三体.txt`、`/三体.txt`。
   - `view myserver:~/Books/`：列出主机 `myserver`（`host add` 保存的名字，跳板机照常生效）上的目录；`view myserver:~/Books/a.epub` 打开。
 - txt 可以是 UTF-8、带 BOM 的 UTF-16 或 GBK/GB18030（自动识别）。“第一章……”“第三回……”这样的行当作章节标题，另起一页；Project Gutenberg 那种硬换行的英文会重新排版。
 - Markdown 的标题、粗体、列表、引用、代码块会排出来，其余标记去掉。EPUB 按 spine 顺序读，保留段落和标题，图片跳过。
 - 字体：中文用 efont，英文用 FreeSerif（比例字体）。字号 16–44 像素共 12 档；断行遵守中文标点规则，两端对齐，中文段首空两格。
-- CBZ：JPEG/PNG/WebP 页按文件名的自然顺序（`p2` 在 `p10` 前），缩放到全屏，拉伸对比度后抖动到 16 级灰。远程 CBZ 用主机上的 `unzip -p` 一页一页取（没有 unzip 就整个下载，限 6 MB）。不支持渐进式 JPEG。WebP 支持有损和无损，透明部分显示为白色；不支持动画 WebP。
+- CBZ：JPEG/PNG/WebP 页按文件名的自然顺序（`p2` 在 `p10` 前），缩放到全屏，做色调映射后抖动到 16 级灰：全局对比度拉伸和局部对比度（以约 128 px 的块做 CLAHE）各占一半，暗部和亮天空的细节保留下来，白纸仍是白的。普通图片、PDF 页、网页图片和关机封面也一样。远程 CBZ 用主机上的 `unzip -p` 一页一页取（没有 unzip 就整个下载，限 6 MB）。不支持渐进式 JPEG。WebP 支持有损和无损，透明部分显示为白色；不支持动画 WebP。
 - PDF：主机上要有 poppler（`pdfinfo`、`pdftoppm`；Debian 的 `poppler-utils`，macOS 的 `brew install poppler`）。每页由主机按屏幕尺寸渲染成灰度 PNG 再传过来，看当前页时后台预取下一页。
 - 文件整个读进 PSRAM，txt/md/epub 上限 6 MB。
 
@@ -308,8 +309,8 @@ date               当前日期、时间和时区
 | `r` | 闪屏全刷 |
 | `q` 或 Esc | 退出 |
 
-- **菜单**（底部面板）：书名、当前章节、页码和百分比；进度条（点哪里跳到哪里，小刻度是各章开头）；按钮：上一章、目录、书签、书签列表、下一章、退出、最近的书、`A-`/`A+`、`Aa`（排版设置）、关闭。
-- **排版设置**：字号、行距（1.2–2.0 倍）、左右页边距、闪屏全刷间隔（每 1/3/5/10/15/20/30 页或从不）、点按方式。改一项，页面马上按新设置重排；对所有书生效。
+- **菜单**（底部面板）：书名、当前章节、页码和百分比；进度条（点哪里跳到哪里，小刻度是各章开头）；按钮：上一章、目录、书签、书签列表、下一章、退出、最近的书、`A-`/`A+`、`Aa`（排版设置）、关闭。图片、CBZ 和 PDF 的菜单里有 `Rotate`，每点一次把屏幕转 90°。
+- **排版设置**：字号、行距（1.2–2.0 倍）、左右页边距、闪屏全刷间隔（每 1/3/5/10/15/20/30 页或从不）、点按方式、旋转。改一项，页面马上按新设置重排；对所有书生效。旋转每次转 90° 并固定在那个方向（和键盘上的旋转锁一样，`rotate auto` 恢复跟随设备方向）；阅读器里屏幕不会自己跟着设备转。
 - **目录**：EPUB 用书里的目录（EPUB 3 nav 或 EPUB 2 NCX）；不到 3 条时改用正文里的标题和章节行。txt 用识别出的章节行，Markdown 用标题。
 - **书签**存在芯片内部闪存（LittleFS），文字书记字节位置，换字号、换方向后仍指向同一段文字。**阅读位置**和最近 12 本书记在 NVS 里。
 - **排版和刷新**：当前位置的页立刻排出来，页码表在后台继续排（几秒内完成，期间总页数前带 `~`）。文字页先快速刷新，停 2.5 s 后重刷成 16 级灰；按设置的间隔闪屏全刷去残影。
@@ -341,7 +342,7 @@ date               当前日期、时间和时区
 - `scp` 通过 SSH 执行 `cat`（远端不需要 sftp），支持跳板机；`~/` 开头的远端路径展开成家目录。`scp -r` 用 tar 流传目录（远端要有 `tar`），macOS 的 `._*` 和 `.DS_Store` 不下载。两台主机之间复制经过设备内存（几 MB 以内）。
 - `wget` 下载到卡上（https 不校验证书），`curl` 是同一个命令。
 - `cp` 的一边是 `主机名:路径` 时等于 `scp`。
-- **命令历史**（像 zsh）：存在卡上的 `/.pt_history`，开机读回最近 300 条；↑/↓ 按已输入的开头搜索，Ctrl-R 增量搜索，`!!`、`!n`、`!-n`、`!前缀` 重复执行。空格开头的命令、`wifi` 命令和带多余参数的 `lock` 命令不记录，连续重复只记一次。没有卡（或 lite 版）时只保存在内存里，重启后清空。
+- **命令历史**（像 zsh）：存在卡上的 `/.pt_history`，开机读回最近 300 条；↑/↓ 按已输入的开头搜索，Ctrl-R 增量搜索，`!!`、`!n`、`!-n`、`!前缀` 重复执行。空格开头的命令、`wifi <ssid> <密码>` 这样带密码的行和带多余参数的 `lock` 命令不记录（在提示符下输入的密码本来就不在命令行里），连续重复只记一次。没有卡（或 lite 版）时只保存在内存里，重启后清空。
 
 ## 电源键、关机和封面
 

@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <esp_wpa2.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/x509_crt.h>
 
 #include <algorithm>
 #include <memory>
@@ -176,6 +177,17 @@ const char* wifi_eap_name(const String& inner) {
   return inner == "pap" ? "TTLS-PAP" : "PEAP / TTLS (MSCHAPv2)";
 }
 
+// Each certificate must parse (a paste or a file cut short would make every login fail).
+static bool ca_parses(const String& pem, String& err) {
+  mbedtls_x509_crt crt;
+  mbedtls_x509_crt_init(&crt);
+  int r = mbedtls_x509_crt_parse(&crt, (const unsigned char*)pem.c_str(), pem.length() + 1);
+  mbedtls_x509_crt_free(&crt);
+  if (r == 0) return true;
+  err = r > 0 ? String(r) + " of the certificates do not parse (damaged?)" : String("the certificate does not parse (damaged?)");
+  return false;
+}
+
 bool wifi_ca_pem(const uint8_t* data, size_t len, String& pem, String& err) {
   static const char kBegin[] = "-----BEGIN CERTIFICATE-----";
   static const char kEnd[] = "-----END CERTIFICATE-----";
@@ -194,7 +206,7 @@ bool wifi_ca_pem(const uint8_t* data, size_t len, String& pem, String& err) {
     pem += block + "\n";
     at = end;
   }
-  if (pem.length()) return true;
+  if (pem.length()) return ca_parses(pem, err);
   // DER: one certificate (an ASN.1 SEQUENCE), turned into PEM.
   if (len > 16 && data[0] == 0x30) {
     size_t b64_len = 0;
@@ -208,7 +220,7 @@ bool wifi_ca_pem(const uint8_t* data, size_t len, String& pem, String& err) {
         pem += "\n";
       }
       pem += String(kEnd) + "\n";
-      return true;
+      return ca_parses(pem, err);
     }
   }
   err = "no certificate in the file (PEM or DER expected)";

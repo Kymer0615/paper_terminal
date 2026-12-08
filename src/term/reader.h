@@ -41,6 +41,7 @@ struct ViewerIo {
   View* view;
   int (*read)(char* buf, size_t len);  // console input: keys as terminal bytes (also polls touch)
   SshUi* ui;                           // progress and host-key questions, on the terminal
+  void (*set_rotation)(int r);  // 0..3 fixed (DisplayHooks::set_rotation); null: cannot turn
 };
 
 // File listings for "view" without a book: name + size (directories end in '/').
@@ -61,6 +62,7 @@ struct RecentBook {
   int permille;
 };
 std::vector<RecentBook> viewer_recent();
+void viewer_forget(const String& id);  // off the list (the reading position is kept)
 
 // A one-line message box at the bottom of the screen, pushed at once (web: "loading ...").
 void viewer_notice(View* view, const char* text);
@@ -97,7 +99,7 @@ class Viewer {
   // Actions of the reading screen (keys and touches are mapped to these).
   enum Act : uint8_t {
     NONE, NEXT, PREV, QUIT, MENU, BIGGER, SMALLER, FIRST, LAST, REFRESH, TOC, MARK, MARKS,
-    NEXT_CH, PREV_CH, SETTINGS, BOOKS, GOTO,
+    NEXT_CH, PREV_CH, SETTINGS, BOOKS, GOTO, ROTATE,
     // web pages
     LINKS, FOLLOW, BACK, FORWARD, RELOAD, URL, SEARCH
   };
@@ -143,6 +145,7 @@ class Viewer {
   bool act(Act a, bool from_key);  // false = quit
   Act menu();                      // NONE when closed, else an action to perform (QUIT, TOC, ...)
   void settings();
+  bool rotate(int dir);  // the screen by 90 degrees (dir +1 / -1); false if it did not turn
   int pick(const char* title, int n, int sel, const std::function<void(int, Row&)>& row, bool deletable);
   void toc_menu();
   void marks_menu();

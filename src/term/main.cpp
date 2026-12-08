@@ -233,6 +233,7 @@ static void relayout() {
     return;
   }
 #endif
+  if (g_fullscreen) return;  // the viewer turned the screen: it redraws itself, the terminal comes later
   g_touch.draw();
   g_vt.render();
   if (rotated) g_view.clean_refresh();
@@ -329,7 +330,7 @@ static void set_rotation(int r) {  // -1 auto, 0..3 fixed, 4 = lock the current 
   g_rot_setting = r;
   store::set_rotation(r);
   if (wanted_orientation() != g_view.orientation()) relayout();
-  else g_touch.draw();  // the lock key's look
+  else if (!g_fullscreen) g_touch.draw();  // the lock key's look
 }
 
 static bool rotation_locked() { return g_rot_setting >= 0; }

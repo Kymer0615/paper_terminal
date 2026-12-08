@@ -609,6 +609,20 @@ std::vector<RecentBook> viewer_recent() {
   return out;
 }
 
+static void save_recent(const std::vector<RecentBook>& list) {
+  String all;
+  for (size_t i = 0; i < list.size() && i < (size_t)MAX_RECENT; ++i)
+    all += list[i].id + "\t" + String(list[i].permille) + "\t" + list[i].title + "\n";
+  store::set_reader_recent(all);
+}
+
+void viewer_forget(const String& id) {
+  std::vector<RecentBook> list = viewer_recent();
+  for (size_t i = 0; i < list.size(); ++i)
+    if (list[i].id == id) { list.erase(list.begin() + i); break; }
+  save_recent(list);
+}
+
 void Viewer::remember() {
   std::vector<RecentBook> list = viewer_recent();
   for (size_t i = 0; i < list.size(); ++i)
@@ -621,10 +635,7 @@ void Viewer::remember() {
   b.title.replace('\n', ' ');
   b.title = cut_utf8(b.title, 80);
   list.insert(list.begin(), b);
-  String all;
-  for (size_t i = 0; i < list.size() && i < (size_t)MAX_RECENT; ++i)
-    all += list[i].id + "\t" + String(list[i].permille) + "\t" + list[i].title + "\n";
-  store::set_reader_recent(all);
+  save_recent(list);
 }
 
 // Bookmarks live on the internal flash (LittleFS, also used for the power-off cover): one small
@@ -1220,9 +1231,9 @@ Viewer::Act Viewer::menu() {
         const char* l1[] = {"URL", "Search", "Reload"};
         const Act a1[] = {URL, SEARCH, RELOAD};
         add_row(l1, a1, 3, r1);
-        const char* l2[] = {"Quit", "Back", "Fwd", "Close"};
-        const Act a2[] = {QUIT, BACK, FORWARD, NONE};
-        add_row(l2, a2, 4, r2);
+        const char* l2[] = {"Quit", "Back", "Fwd", "Rotate", "Close"};
+        const Act a2[] = {QUIT, BACK, FORWARD, ROTATE, NONE};
+        add_row(l2, a2, 5, r2);
       }
     } else if (text) {
       const char* l1[] = {"|<", "Contents", mark, "Marks", ">|"};
@@ -1235,9 +1246,9 @@ Viewer::Act Viewer::menu() {
       const char* l1[] = {"-10", mark, "Marks", "+10"};
       const Act a1[] = {PREV_CH, MARK, MARKS, NEXT_CH};
       add_row(l1, a1, 4, r1);
-      const char* l2[] = {"Quit", "Books", "Refresh", "Close"};
-      const Act a2[] = {QUIT, BOOKS, REFRESH, NONE};
-      add_row(l2, a2, 4, r2);
+      const char* l2[] = {"Quit", "Books", "Rotate", "Refresh", "Close"};
+      const Act a2[] = {QUIT, BOOKS, ROTATE, REFRESH, NONE};
+      add_row(l2, a2, 5, r2);
     }
   };
   auto draw = [&](bool page) {
@@ -1338,18 +1349,49 @@ Viewer::Act Viewer::menu() {
 
 // Text settings in a panel at the bottom; every change re-lays out and redraws the page above it
 // at once (the reading position is a byte offset, so it stays put).
+bool Viewer::rotate(int dir) {
+  View* v = io_.view;
+  const int before = v->orientation();
+  if (io_.set_rotation) io_.set_rotation((before + dir + 4) % 4);
+  if (v->orientation() == before) return false;  // the BBQ20KBD keeps it in landscape
+  if (shelf_) return true;
+  if (kind_ == K_TEXT) {
+    relayout();
+  } else if (kind_ == K_PDF) {  // its pages are rendered to fit the screen: again
+    ssh_.exec_cancel();
+    pre_running_ = pre_ok_ = false;
+    pre_page_ = -1;
+    img_page_ = -1;
+  }
+  return true;
+}
+
+// The text settings panel (also on the books screen, without a page to preview). Rotation turns
+// the screen by 90 degrees and keeps it there (as the keyboard's rotation lock does).
 void Viewer::settings() {
-  if (kind_ != K_TEXT) return;
+  const bool text = kind_ == K_TEXT && !shelf_;
+  if (!text && !shelf_) return;
   View* v = io_.view;
   auto& c = v->canvas();
   rd::Surface s = surface(v);
-  const int W = v->width(), H = v->height();
-  const int NR = 5, rh = H > W ? 64 : 56, top = 16, done_h = 56;
-  const int ph = top + NR * rh + done_h + 24, py = H - ph;
-  const int bw = 64, bhh = rh - 12, vw = std::min(200, W / 3);
-  const int x_minus = W - 16 - bw - vw - bw, x_plus = W - 16 - bw;
-  const int done_y = py + top + NR * rh + 12, done_w = 200, done_x = (W - done_w) / 2;
-  static const char* const labels[NR] = {"Text size", "Line spacing", "Margins", "Full refresh", "Tap zones"};
+  const int NR = 6, top = 16, done_h = 56, bw = 64, done_w = 200;
+  int W, H, rh, ph, py, bhh, vw, x_minus, x_plus, done_y, done_x;
+  auto geom = [&]() {  // again after a rotation
+    s = surface(v);
+    W = v->width();
+    H = v->height();
+    rh = H > W ? 64 : 56;
+    ph = top + NR * rh + done_h + 24;
+    py = H - ph;
+    bhh = rh - 12;
+    vw = std::min(200, W / 3);
+    x_minus = W - 16 - bw - vw - bw;
+    x_plus = W - 16 - bw;
+    done_y = py + top + NR * rh + 12;
+    done_x = (W - done_w) / 2;
+  };
+  geom();
+  static const char* const labels[NR] = {"Text size", "Line spacing", "Margins", "Full refresh", "Tap zones", "Rotation"};
   static const int cleans[] = {0, 1, 3, 5, 10, 15, 20, 30};
   const int ncleans = sizeof(cleans) / sizeof(cleans[0]);
   const uint32_t white = c.color888(255, 255, 255), black = c.color888(0, 0, 0);
@@ -1360,9 +1402,13 @@ void Viewer::settings() {
       case 1: { int l = layout_.line_pct(); return String(l / 100) + "." + String(l % 100 / 10) + (l % 10 ? String(l % 10) : String()) + " x"; }
       case 2: return String(layout_.margin()) + " px";
       case 3: return cfg_.clean ? "every " + String(cfg_.clean) : String("never");
-      default: {
+      case 4: {
         static const char* const taps[] = {"left = back", "all forward", "right = back"};
         return taps[cfg_.tap];
+      }
+      default: {
+        static const char* const deg[] = {"0\u00b0", "90\u00b0", "180\u00b0", "270\u00b0"};
+        return deg[v->orientation() & 3];
       }
     }
   };
@@ -1395,8 +1441,9 @@ void Viewer::settings() {
     if (r <= 2) relayout();
     save_settings();
   };
-  auto draw = [&](bool page) {
-    if (page) render_text();
+  auto draw = [&](bool page, bool clean = false) {
+    if (page && text) render_text();
+    else if (page) c.fillScreen(white);  // the books screen: drawn again when the panel closes
     c.fillRect(0, py, W, ph, white);
     c.fillRect(0, py, W, 3, black);
     for (int r = 0; r < NR; ++r) {
@@ -1410,9 +1457,13 @@ void Viewer::settings() {
       rd::Layout::draw_text(s, x_minus + bw + (vw - tw) / 2, y + (rh - 22) / 2, val.c_str(), 22);
     }
     button(v, done_x, done_y, done_w, done_h, "Done", 24);
-    if (page) v->mark_dirty(0, 0, W, H);
-    else v->mark_dirty(0, py, W, ph);
-    v->flush();
+    if (clean) {
+      v->clean_refresh();
+    } else {
+      if (page) v->mark_dirty(0, 0, W, H);
+      else v->mark_dirty(0, py, W, ph);
+      v->flush();
+    }
     shown_ms_ = millis();
   };
   draw(false);
@@ -1446,33 +1497,51 @@ void Viewer::settings() {
     if (done) break;
     if (r >= 0 && dir) {
       sel = r;
-      step(r, dir);
-      draw(r <= 2);  // text settings: preview the page
+      if (r == NR - 1) {
+        if (rotate(dir)) {
+          geom();
+          draw(true, true);
+        }
+      } else {
+        step(r, dir);
+        draw(r <= 2);  // text settings: preview the page
+      }
     }
     idle(false);
     vTaskDelay(pdMS_TO_TICKS(10));
   }
-  show(true);
+  if (text) show(true);
 }
 
 // A full-screen list (contents, bookmarks, recent books): tap an entry, swipe or use the buttons
 // to page, arrows + Enter on a keyboard. Returns the index, -1 when closed, or -2 - index when an
-// entry was held down (delete, if `deletable`).
+// entry was held down (delete, if `deletable`). The books screen also has Aa: text settings and
+// rotation.
 int Viewer::pick(const char* title, int n, int sel, const std::function<void(int, Row&)>& row, bool deletable) {
   if (n <= 0) return -1;
   View* v = io_.view;
   auto& c = v->canvas();
   rd::Surface s = surface(v);
-  const int W = v->width(), H = v->height();
   Row r0;
   row(0, r0);
   const int head = 64, foot = 80, rh = r0.top.length() ? 78 : 60;
-  const int per = std::max(1, (H - head - foot) / rh), npages = (n + per - 1) / per;
-  const int bw = (W - 20) / 3, by = H - foot + 12;
+  const int nbtn = shelf_ ? 4 : 3;  // < (Aa) Close >
+  int W, H, per, npages, bw, by;
   sel = std::max(0, std::min(sel, n - 1));
-  int page = sel / per;
+  int page = 0;
+  auto geom = [&]() {  // again after a rotation
+    s = surface(v);
+    W = v->width();
+    H = v->height();
+    per = std::max(1, (H - head - foot) / rh);
+    npages = (n + per - 1) / per;
+    bw = (W - 20) / nbtn;
+    by = H - foot + 12;
+    page = sel / per;
+  };
+  geom();
   const uint32_t black = c.color888(0, 0, 0);
-  auto draw = [&]() {
+  auto draw = [&](bool clean = false) {
     c.fillScreen(c.color888(255, 255, 255));
     char pg[24];
     snprintf(pg, sizeof(pg), "%d / %d", page + 1, npages);
@@ -1502,11 +1571,22 @@ int Viewer::pick(const char* title, int n, int sel, const std::function<void(int
       c.fillRect(16, y + rh - 1, W - 32, 1, c.color888(160, 160, 160));
     }
     button(v, 14, by, bw - 8, 56, "<", 26);
-    button(v, 14 + bw, by, bw - 8, 56, "Close", 22);
-    button(v, 14 + 2 * bw, by, bw - 8, 56, ">", 26);
-    v->mark_dirty(0, 0, W, H);
-    v->flush();
+    if (shelf_) button(v, 14 + bw, by, bw - 8, 56, "Aa", 22);
+    button(v, 14 + (nbtn - 2) * bw, by, bw - 8, 56, "Close", 22);
+    button(v, 14 + (nbtn - 1) * bw, by, bw - 8, 56, ">", 26);
+    if (clean) {
+      v->clean_refresh();
+    } else {
+      v->mark_dirty(0, 0, W, H);
+      v->flush();
+    }
     shown_ms_ = millis();
+  };
+  auto tools = [&]() {  // Aa on the books screen
+    const int o = v->orientation();
+    settings();
+    geom();
+    draw(v->orientation() != o);
   };
   draw();
   for (;;) {
@@ -1522,6 +1602,7 @@ int Viewer::pick(const char* title, int n, int sel, const std::function<void(int
       case K_END: case 'G': nsel = n - 1; break;
       case '\r': case '\n': return sel;
       case 'd': case 'x': if (deletable) return -2 - sel; break;
+      case 's': if (shelf_) tools(); break;
       case K_ESC: case 'q': case 0x03: case 0x08: case 0x7F: return -1;
     }
     if (!k) {
@@ -1530,9 +1611,11 @@ int Viewer::pick(const char* title, int n, int sel, const std::function<void(int
       if (idx >= n) idx = -1;
       if (t.type == Touch::TAP) {
         if (t.y >= by - 6) {
-          int b = std::min(2, std::max(0, (t.x - 10) / bw));
-          if (b == 1) return -1;
-          npage = page + (b == 0 ? -1 : 1);
+          int b = std::min(nbtn - 1, std::max(0, (t.x - 10) / bw));
+          if (b == 0) npage = page - 1;
+          else if (b == nbtn - 1) npage = page + 1;
+          else if (b == nbtn - 2) return -1;
+          else tools();
         } else if (idx >= 0) {
           return idx;
         }
@@ -1631,9 +1714,13 @@ bool Viewer::books_menu() {
 String Viewer::library(String dir, String& err) {
   shelf_ = true;
   init_fonts();  // normally done by load(); the list is drawn with the reader's fonts
+  load_settings();  // for Aa
+  relayout();
   err = "";
   std::vector<RecentBook> recent = viewer_recent();
-  for (bool top = true;; top = false) {
+  const String dir0 = dir;
+  int sel = 0;
+  for (bool top = true, again = false;; top = again, again = false) {
     std::vector<ViewEntry> files;
     bool listed = viewer_list_sd(dir, files, err);
     if (!listed) {
@@ -1650,8 +1737,8 @@ String Viewer::library(String dir, String& err) {
       err = "no books yet: put txt / md / epub / cbz / pdf files in /books on the SD card";
       return "";
     }
-    String title = top ? String("Books") : "Books  " + prefix;
-    int r = pick(title.c_str(), n, 0, [&](int i, Row& row) {
+    String title = !top ? "Books  " + prefix : nr ? String("Books (hold a recent one to remove it)") : String("Books");
+    int r = pick(title.c_str(), n, sel, [&](int i, Row& row) {
       if (i < (int)nr) {
         row.top = "Recently read";
         row.main = recent[i].title.length() ? recent[i].title : recent[i].arg;
@@ -1663,7 +1750,19 @@ String Viewer::library(String dir, String& err) {
       row.main = e.name;
       if (e.size >= (1u << 20)) row.right = String(e.size / 1048576.0, 1) + " MB";
       else if (e.size) row.right = String((unsigned)((e.size + 1023) >> 10)) + " KB";
-    }, false);
+    }, top && nr);
+    sel = 0;
+    if (r <= -2) {  // held: a recent book leaves the list (its reading position stays); files stay
+      int i = -2 - r;
+      if (i < (int)nr) {
+        viewer_forget(recent[i].id);
+        recent.erase(recent.begin() + i);
+      }
+      sel = std::min(i, n - 2);
+      again = true;  // the same (top) list again
+      dir = dir0;
+      continue;
+    }
     if (r < 0) return "";
     if (r < (int)nr) return recent[r].arg;
     const String& name = files[r - nr].name;
@@ -1822,6 +1921,10 @@ bool Viewer::act(Act a, bool from_key) {
     case MARKS: marks_menu(); break;
     case NEXT_CH: case PREV_CH: chapter(a == NEXT_CH ? 1 : -1); break;
     case SETTINGS: settings(); break;
+    case ROTATE:
+      if (rotate(1)) show(true);
+      else flash("the screen cannot turn now (keyboard attached?)");
+      break;
     case BOOKS:
       if (books_menu()) return false;
       break;

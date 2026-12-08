@@ -159,8 +159,13 @@ class Console : public SshUi {
   bool upload(SshClient& c, const String& rpath, const uint8_t* mem, size_t len, fs::File* f, Progress& p);
   void cmd_view(const std::vector<String>& a);
   void cmd_web(const std::vector<String>& a);  // web.cpp
-  String read_line_blocking(bool echo, bool mask = false);  // mask: a * per character
+  // mask: a * per character; newline: end the line on the screen too
+  String read_line_blocking(bool echo, bool mask = false, bool newline = true);
   bool read_cancelled_ = false;  // the last read_line_blocking ended with Ctrl-C
+  String read_more_;             // input after the Enter that ended a line (a paste): read next
+  bool read_skip_lf_ = false;    // the line ended with \r: a \n right after it is part of it
+  int read_input(char* buf, size_t len);
+  String read_pem_blocking(const String& first);  // pasted PEM text, up to an empty line
 
   Vt* vt_ = nullptr;
   View* view_ = nullptr;

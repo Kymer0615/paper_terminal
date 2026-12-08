@@ -351,7 +351,7 @@ void Console::cmd_web(const std::vector<String>& a) {
     vt_->print("wifi not connected\r\n");
     return;
   }
-  ViewerIo io{view_, read_, this};
+  ViewerIo io{view_, read_, this, disp_ ? disp_->set_rotation : nullptr};
   for (;;) {
     if (go.length()) {
       if (!full) { vt_->printf("web: %s\r\n", go.c_str()); pump(); }

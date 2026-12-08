@@ -87,7 +87,7 @@ class SshClient {
   bool open_transport(const SshTarget& target, const SshTarget* jump, SshUi& ui, int& fd);
   bool open_jump(const SshTarget& jump, const SshTarget& target, SshUi& ui, int& fd);
   bool open_cf(const SshTarget& target, SshUi& ui, int& fd);
-  bool loopback(SshUi& ui, int& fd);
+  bool loopback(SshUi& ui, int& bridge_end, int& fd);
   void stop_bridge();
   void start_io();
   void stop_io();
@@ -106,8 +106,12 @@ class SshClient {
   TaskHandle_t bridge_task_ = nullptr;
   volatile bool bridge_stop_ = false;
   static void bridge_main(void* arg);
-  // Cloudflare Tunnel: the TLS connection carrying the WebSocket, bridged the same way.
+  // Cloudflare Tunnel: the TLS connection carrying the WebSocket, bridged the same way (its own
+  // bridge: a jump host reached through the tunnel uses both).
   WiFiClientSecure* cf_tls_ = nullptr;
+  int cf_fd_ = -1;
+  TaskHandle_t cf_task_ = nullptr;
+  volatile bool cf_stop_ = false;
   static void cf_bridge_main(void* arg);
   // I/O task
   StreamBufferHandle_t rx_ = nullptr, tx_ = nullptr;

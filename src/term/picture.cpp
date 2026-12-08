@@ -39,8 +39,42 @@ static bool image_size(const uint8_t* d, size_t n, int& w, int& h, bool& png) {
   return false;
 }
 
-// Contrast stretch (1st..99th percentile) and Floyd-Steinberg down to the panel's 16 grays, so
-// gradients and screentones survive the 16-level quality waveform.
+// Local contrast (a simple tone mapping): CLAHE, contrast-limited adaptive histogram
+// equalization over tiles of about 128 px, interpolated between the tile centres. Each tile's
+// histogram is clipped at twice its mean level count (the excess spread over all levels), so flat
+// areas and white paper stay as they are while detail in shadows and skies gains contrast. One
+// 256-entry map per tile, in PSRAM; null if there is no room.
+static uint8_t* tile_maps(const uint8_t* px, int stride, int x0, int y0, int w, int h, int tx, int ty) {
+  auto* maps = (uint8_t*)rd::big_alloc((size_t)tx * ty * 256);
+  if (!maps) return nullptr;
+  for (int j = 0; j < ty; ++j)
+    for (int i = 0; i < tx; ++i) {
+      const int ya = j * h / ty, yb = (j + 1) * h / ty, xa = i * w / tx, xb = (i + 1) * w / tx;
+      uint32_t hist[256] = {0};
+      for (int y = ya; y < yb; ++y) {
+        const uint8_t* r = px + (y0 + y) * stride + x0;
+        for (int x = xa; x < xb; ++x) ++hist[r[x]];
+      }
+      const uint32_t n = (uint32_t)(yb - ya) * (xb - xa);
+      const uint32_t lim = std::max<uint32_t>(1, n * 2 / 256);
+      uint32_t excess = 0;
+      for (int v = 0; v < 256; ++v)
+        if (hist[v] > lim) { excess += hist[v] - lim; hist[v] = lim; }
+      for (int v = 0; v < 256; ++v) hist[v] += excess / 256 + ((uint32_t)v < excess % 256 ? 1 : 0);
+      const uint32_t c0 = hist[0], denom = std::max<uint32_t>(1, n - c0);
+      uint8_t* m = maps + (j * tx + i) * 256;
+      uint32_t acc = 0;
+      for (int v = 0; v < 256; ++v) {
+        acc += hist[v];
+        m[v] = (uint8_t)std::min<uint32_t>(255, (uint64_t)(acc - c0) * 255 / denom);
+      }
+    }
+  return maps;
+}
+
+// Contrast stretch (1st..99th percentile), mixed half and half with the local tone mapping above,
+// and Floyd-Steinberg down to the panel's 16 grays, so gradients and screentones survive the
+// 16-level quality waveform.
 static void enhance(uint8_t* px, int stride, int x0, int y0, int w, int h) {
   uint32_t hist[256] = {0};
   for (int y = 0; y < h; ++y) {
@@ -55,16 +89,53 @@ static void enhance(uint8_t* px, int stride, int x0, int y0, int w, int h) {
   uint8_t map[256];
   for (int v = 0; v < 256; ++v)
     map[v] = hi - lo < 32 ? v : (uint8_t)std::max(0, std::min(255, (v - lo) * 255 / (hi - lo)));
+  // Tiles, and where each column / row falls between two tile centres (weight of the 2nd, /256).
+  const int tx = std::max(1, (w + 64) / 128), ty = std::max(1, (h + 64) / 128);
+  uint8_t* maps = tile_maps(px, stride, x0, y0, w, h, tx, ty);
+  auto* col = (int16_t*)rd::big_alloc((size_t)w * 2 * sizeof(int16_t));  // per column: tile, weight
+  if (!col && maps) { rd::big_free(maps); maps = nullptr; }
+  auto split = [](int k, int n, int tiles, int& t0, int& f) {  // tile-centre coordinates
+    float p = (k + 0.5f) * tiles / n - 0.5f;
+    t0 = (int)floorf(p);
+    f = (int)((p - t0) * 256);
+    if (t0 < 0) { t0 = 0; f = 0; }
+    if (t0 >= tiles - 1) { t0 = tiles - 1; f = 0; }
+  };
+  if (col)
+    for (int x = 0; x < w; ++x) {
+      int t, f;
+      split(x, w, tx, t, f);
+      col[2 * x] = t;
+      col[2 * x + 1] = f;
+    }
   const size_t row = (w + 2) * sizeof(int16_t);
   auto* rows = (int16_t*)rd::big_alloc(2 * row);
-  if (!rows) return;
+  if (!rows) {
+    if (maps) rd::big_free(maps);
+    if (col) rd::big_free(col);
+    return;
+  }
   memset(rows, 0, 2 * row);
   int16_t *cur = rows, *nxt = rows + w + 2;
   for (int y = 0; y < h; ++y) {
     uint8_t* r = px + (y0 + y) * stride + x0;
+    int ty0 = 0, fy = 0;
+    if (maps) split(y, h, ty, ty0, fy);
+    const int ty1 = std::min(ty0 + 1, ty - 1);
     memset(nxt, 0, row);
     for (int x = 0; x < w; ++x) {
-      int v = map[r[x]] + cur[x + 1] / 16;
+      int g = map[r[x]];
+      if (maps) {
+        const int t0 = col[2 * x], t1 = std::min(t0 + 1, tx - 1), fx = col[2 * x + 1], o = r[x];
+        const uint8_t* m00 = maps + (ty0 * tx + t0) * 256;
+        const uint8_t* m01 = maps + (ty0 * tx + t1) * 256;
+        const uint8_t* m10 = maps + (ty1 * tx + t0) * 256;
+        const uint8_t* m11 = maps + (ty1 * tx + t1) * 256;
+        int top = m00[o] * (256 - fx) + m01[o] * fx, bot = m10[o] * (256 - fx) + m11[o] * fx;
+        int local = (top * (256 - fy) + bot * fy + (1 << 15)) >> 16;
+        g = (g + local + 1) >> 1;
+      }
+      int v = g + cur[x + 1] / 16;
       v = std::max(0, std::min(255, v));
       int q = (v * 15 + 127) / 255 * 17;
       r[x] = (uint8_t)q;
@@ -77,6 +148,8 @@ static void enhance(uint8_t* px, int stride, int x0, int y0, int w, int h) {
     std::swap(cur, nxt);
   }
   rd::big_free(rows);
+  if (maps) rd::big_free(maps);
+  if (col) rd::big_free(col);
 }
 
 // WebP (lossy, lossless, with or without alpha): libwebp scales while decoding (area average when

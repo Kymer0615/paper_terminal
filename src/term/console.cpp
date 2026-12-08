@@ -162,15 +162,26 @@ void Console::message(const char* text) {
   view_->flush();
 }
 
-String Console::read_line_blocking(bool echo, bool mask) {
+int Console::read_input(char* buf, size_t len) {
+  if (!read_more_.length()) return read_(buf, len);
+  size_t n = std::min<size_t>(len, read_more_.length());
+  memcpy(buf, read_more_.c_str(), n);
+  read_more_.remove(0, n);
+  return n;
+}
+
+String Console::read_line_blocking(bool echo, bool mask, bool newline) {
   String s;
   read_cancelled_ = false;
   int esc = 0;  // escape sequences (arrow keys etc.) are skipped, not typed
   for (;;) {
     char buf[32];
-    int n = read_(buf, sizeof(buf));
+    int n = read_input(buf, sizeof(buf));
     for (int i = 0; i < n; ++i) {
       char c = buf[i];
+      bool lf_after_cr = read_skip_lf_ && c == '\n';
+      read_skip_lf_ = false;
+      if (lf_after_cr) continue;
       if (esc == 1) {
         esc = 0;
         if (c == '[' || c == 'O') { esc = 2; continue; }
@@ -178,7 +189,9 @@ String Console::read_line_blocking(bool echo, bool mask) {
       if (esc == 2) { if (c >= 0x40 && c <= 0x7E) esc = 0; continue; }
       if (c == 0x1B) { esc = 1; continue; }
       if (c == '\r' || c == '\n') {
-        vt_->print("\r\n");
+        if (newline) vt_->print("\r\n");
+        read_skip_lf_ = c == '\r';
+        read_more_ = String(buf + i + 1, n - i - 1) + read_more_;  // pasted lines after this one
         return s;
       }
       if (c == 0x7F || c == 0x08) {
@@ -202,6 +215,24 @@ String Console::read_line_blocking(bool echo, bool mask) {
     }
     pump();
     vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
+// Pasted PEM text: `first` (its BEGIN line) and the lines after it, up to an empty line (or Ctrl-C:
+// ""). Lines are not echoed, a dot each.
+String Console::read_pem_blocking(const String& first) {
+  String text = first + "\n";
+  for (;;) {
+    String l = read_line_blocking(false, false, false);
+    if (read_cancelled_) return "";
+    l.trim();
+    if (!l.length()) {
+      vt_->print("\r\n");
+      return text;
+    }
+    vt_->print(".");
+    text += l + "\n";
+    if (text.length() > 32 * 1024) return text;  // runaway input: what came so far
   }
 }
 
@@ -373,9 +404,11 @@ void Console::key(char c) {
       hist_pos_ = -1;
       if (l.length() && expand_bang(l)) {
         // zsh-like: no history for lines starting with a space, or carrying a WiFi password
-        bool secret = l.startsWith("wifi ");
+        // (wifi <ssid> <password>; the password prompt is not part of the line)
+        std::vector<String> w = split(l);
+        bool secret = w.size() > 2 && w[0] == "wifi" && w[1] != "-e" && w[1] != "-d";
 #if PT_LOCK
-        secret |= l.startsWith("lock ") && split(l).size() > 2;  // a passcode typed after it by mistake
+        secret |= w.size() > 2 && w[0] == "lock";  // a passcode typed after it by mistake
 #endif
         if (!line_space_ && !secret) hist_add(l);
         run(l);
@@ -705,12 +738,25 @@ void Console::cmd_wifi_eap(const std::vector<String>& a) {
   e.anon = read_line_blocking(true);
   if (read_cancelled_) return;
   e.anon.trim();
-  vt_->print("CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): ");
+  vt_->print("CA certificate: a .pem/.crt/.cer file on the microSD card, or paste the PEM text\r\n"
+             "and an empty line (Enter: none): ");
   pump();
   String path = read_line_blocking(true);
   if (read_cancelled_) return;
   path.trim();
-  if (path.length()) {
+  if (path.startsWith("-----BEGIN")) {
+    String text = read_pem_blocking(path);
+    if (read_cancelled_) return;
+    String err;
+    if (!wifi_ca_pem((const uint8_t*)text.c_str(), text.length(), e.ca, err)) {
+      vt_->printf("%s: nothing saved\r\n", err.c_str());
+      return;
+    }
+    if (e.ca.length() > 6000) {
+      vt_->print("more than 6000 bytes of certificates: paste only the root CA. Nothing saved\r\n");
+      return;
+    }
+  } else if (path.length()) {
     String err;
     if (!sd_mount(err)) { vt_->printf("%s: nothing saved\r\n", err.c_str()); return; }
     File f = SD.open(sd_abs(path), FILE_READ);
@@ -870,12 +916,14 @@ void Console::cmd_pubkey() {
 void Console::cmd_hosts() {
   auto hs = store::hosts();
   if (hs.empty()) vt_->print("no saved hosts (host add <name> <user@host[:port]> [via <name> | via cloudflare])\r\n");
+  int width = 10;  // the names column fits the longest name
+  for (auto& h : hs) width = std::max(width, (int)h.name.length());
   for (auto& h : hs) {
     String id, secret;
     String via = h.cf ? String("  via cloudflare") + (store::cf_token(h.name, id, secret) ? " (service token)" : "")
                  : h.jump.length() ? "  via " + h.jump
                                    : String();
-    vt_->printf("  %-10s %s@%s:%u%s\r\n", h.name.c_str(), h.user.c_str(), h.host.c_str(), h.port, via.c_str());
+    vt_->printf("  %-*s %s@%s:%u%s\r\n", width, h.name.c_str(), h.user.c_str(), h.host.c_str(), h.port, via.c_str());
   }
 }
 
@@ -934,10 +982,6 @@ void Console::cmd_host(const std::vector<String>& a) {
     store::Host j;
     if (!store::find_host(a[5], j)) {
       vt_->printf("unknown jump host %s\r\n", a[5].c_str());
-      return;
-    }
-    if (j.cf) {
-      vt_->print("a jump host reached via cloudflare is not supported yet\r\n");
       return;
     }
     h.jump = a[5];
@@ -1198,7 +1242,7 @@ void Console::cmd_date(const std::vector<String>&) {
 
 #if PT_VIEW
 void Console::cmd_view(const std::vector<String>& a) {
-  ViewerIo io{view_, read_, this};
+  ViewerIo io{view_, read_, this, disp_ ? disp_->set_rotation : nullptr};
   view_opened_ = false;
   if (a.size() == 1) {  // plain "view": the books screen; closing a book comes back to it
     for (;;) {
@@ -1385,13 +1429,55 @@ void Console::complete() {
   if (first) {
     for (const char* c : kCommands)
       if (String(c).startsWith(word)) cands.push_back({c, false});
-  } else if (word.indexOf(':') < 0) {
-    if (word.indexOf('/') < 0)
-      for (auto& h : store::hosts())
-        if (h.name.startsWith(word)) cands.push_back({h.name + ":", true});
+  } else {
+    // By command and argument position: its keywords, what was typed there before (history), and
+    // the things it takes (saved networks, hosts, books, microSD paths).
+    std::vector<String> args = split(before);
+    if (args.empty()) return;
+    String cmd = args[0];
+    if (cmd == "rot") cmd = "rotate";
+    if (cmd == "pomodoro") cmd = "pomo";
+    if (cmd == "curl") cmd = "wget";
+    const size_t pos = args.size();  // 1 = the first argument
+    const String prev = args.back();
+    const bool by_name = cmd == "view";  // the same book typed with and without its directory
+    auto base_of = [](const String& t) { return t.substring(t.lastIndexOf('/') + 1); };
+    auto add = [&](const String& t, bool dir) {
+      if (!t.startsWith(word)) return;
+      for (auto& c : cands)
+        if (c.text == t || (by_name && !dir && !c.dir && base_of(c.text) == base_of(t))) return;
+      cands.push_back({t, dir});
+    };
+    auto keywords = [&](const char* list) {  // space-separated
+      String l = list;
+      for (int a = 0; a < (int)l.length();) {
+        int b = l.indexOf(' ', a);
+        if (b < 0) b = l.length();
+        if (b > a) add(l.substring(a, b), false);
+        a = b + 1;
+      }
+    };
+    auto from_history = [&]() {  // most recent first
+      hist_load();
+      for (int i = (int)history_.size() - 1; i >= 0; --i) {
+        if (!history_[i].startsWith(args[0] + " ") && !history_[i].startsWith(cmd + " ")) continue;
+        std::vector<String> h = split(history_[i]);
+        if (h.size() <= pos) continue;
+        const String& w = h[pos];
+        // view 3: a number in a listing of that moment; ._x: macOS metadata files
+        bool number = w.length() > 0;
+        for (size_t k = 0; k < w.length(); ++k) number &= isdigit((unsigned char)w[k]) != 0;
+        if (by_name && (number || base_of(w).startsWith("._"))) continue;
+        add(w, false);
+      }
+    };
+    auto hosts = [&](bool colon) {
+      for (auto& h : store::hosts()) add(colon ? h.name + ":" : h.name, colon);
+    };
+    auto sd_paths = [&]() {
 #if PT_SD_PATHS
-    String err;
-    if (sd_mount(err)) {
+      String err;
+      if (!sd_mount(err)) return;
       int slash = word.lastIndexOf('/');
       String dirpart = slash >= 0 ? word.substring(0, slash + 1) : String();
       String base = slash >= 0 ? word.substring(slash + 1) : word;
@@ -1400,10 +1486,71 @@ void Console::complete() {
         String n = e.name();
         n = n.substring(n.lastIndexOf('/') + 1);
         if (n.startsWith(base) && (base.startsWith(".") || !n.startsWith(".")))
-          cands.push_back({dirpart + n, e.isDirectory()});
+          add(dirpart + n, e.isDirectory());
       }
-    }
 #endif
+    };
+    const bool path_like = word.indexOf('/') >= 0;
+    if (cmd == "wifi") {
+      if (pos == 1) keywords("-e -d");
+      if (pos == 1 || (pos == 2 && (prev == "-e" || prev == "-d")))
+        for (auto& n : store::wifi_nets()) add(n.ssid, false);
+      if (pos == 3 && args[1] == "-e") keywords("pap");
+    } else if (cmd == "ssh") {
+      if (pos == 1) hosts(false);
+      else if (prev == "via") { hosts(false); keywords("cloudflare"); }
+      else keywords("via");
+      from_history();
+    } else if (cmd == "host") {
+      if (pos == 1) keywords("add rm token");
+      else if (pos == 2 && (args[1] == "rm" || args[1] == "token")) hosts(false);
+      else if (pos == 3 && args[1] == "token") keywords("clear");
+      else if (args[1] == "add" && prev == "via") { hosts(false); keywords("cloudflare"); }
+      else if (args[1] == "add" && pos == 4) keywords("via");
+      else from_history();
+    } else if (pos == 1 && cmd == "rotate") {
+      keywords("auto lock 0 90 180 270");
+    } else if (pos == 1 && (cmd == "bell" || cmd == "statusbar" || cmd == "mirror")) {
+      keywords("on off");
+    } else if (pos == 1 && cmd == "font") {
+      keywords((font_sizes(" ") + " + -").c_str());
+    } else if (pos == 1 && cmd == "history") {
+      keywords("-c");
+    } else if (pos == 1 && cmd == "keygen") {
+      keywords("-f");
+    } else if (pos == 1 && (cmd == "keymap" || cmd == "kbd")) {
+      keywords("reset");
+    } else if (pos == 1 && cmd == "clip") {
+      keywords("clear");
+    } else if (pos == 1 && cmd == "tz") {
+      keywords("detect utc");
+      from_history();
+    } else if (pos == 1 && cmd == "pomo") {
+      keywords("start pause resume skip stop status set sound show");
+    } else if (pos == 1 && cmd == "lock") {
+      keywords("on off now passcode clear");
+    } else if (cmd == "cover") {
+      if (pos == 1) keywords("lock auto off show");
+      if (pos == 2 && args[1] == "lock") keywords("off show");
+      if (!path_like) from_history();
+      sd_paths();
+    } else if (cmd == "view") {
+      // Books read before (as typed for view) first, then files; hosts only for a host:path.
+#if PT_VIEW
+      if (pos == 1)
+        for (auto& b : viewer_recent()) add(b.arg, false);
+#endif
+      from_history();
+      if (path_like || cands.empty()) sd_paths();
+    } else if (cmd == "scp") {
+      if (!path_like) { from_history(); hosts(true); }
+      sd_paths();
+    } else if (cmd == "cd" || cmd == "ls" || cmd == "cat" || cmd == "cp" || cmd == "mv" || cmd == "rm" ||
+               cmd == "mkdir" || (cmd == "wget" && pos >= 2)) {
+      sd_paths();
+    } else {
+      from_history();  // ping, nslookup, web, wget's URL, known/forget, epd, ...
+    }
   }
   if (cands.empty()) return;
 

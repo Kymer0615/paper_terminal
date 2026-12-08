@@ -160,7 +160,7 @@ cover [<picture> | <host>:<picture> | off]   power-off cover picture (JPEG/PNG/W
 cover lock [<picture> | <host>:<picture> | off]   cover shown instead while the lock is on
 ```
 
-Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, saved host names (`myserver:`) and microSD card paths; with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`); a quote counts only at the start of a word, so `it's` keeps its apostrophe.
+Line editing: ←/→, Home/End, Ctrl-A/E/B/F/K/U/W, Ctrl-L clears the screen. Tab completes commands, then each command's own arguments: its keywords (`rotate`, `pomo`, `lock`, ...), saved networks for `wifi`, hosts for `ssh`/`host`, recently read books for `view`, `host:` and microSD paths for `scp`, card paths for the file commands, and otherwise what was typed there before (history); with several candidates, press Tab again for a menu. Quote or backslash-escape arguments that contain spaces (`wifi "My Network"`); a quote counts only at the start of a word, so `it's` keeps its apostrophe.
 
 ### Cloudflare Tunnel
 
@@ -174,7 +174,7 @@ pt> ssh home
 - The port is not used (the tunnel's ingress rule decides where SSH goes); it only keys the saved host key.
 - The https certificate is not checked (no CA store on the device). SSH's own host key check (trust on first use) still detects a man in the middle.
 - If the hostname is protected by **Cloudflare Access**, the device cannot do the browser login: create a service token in Cloudflare Zero Trust, allow it in the application's policy (action *Service Auth*), and store it with `host token home` (asks for the client ID and the secret, not shown). `host token home clear` removes it. Without Access no token is needed.
-- `scp`, `view host:path` and `cover auto` work the same way. A jump host cannot be combined with a tunnel yet.
+- `scp`, `view host:path` and `cover auto` work the same way. A host behind the tunnel can be the jump host for others, e.g. a machine on a private network (ZeroTier, Tailscale, a LAN) that only it can reach: `host add desk user@10.147.17.5 via myserver`. A host reached via cloudflare cannot itself have a jump host.
 - Without Access, anyone who knows the hostname can reach your sshd: allow only key logins (`PasswordAuthentication no`). sshd sees every client as coming from cloudflared on localhost, so IP-based tools such as fail2ban do not help there.
 
 ### Enterprise WiFi (eduroam)
@@ -186,13 +186,14 @@ pt> wifi -e eduroam
 username (often the full address, user@example.edu): user@example.edu
 password (not shown):
 outer identity, e.g. anonymous@example.edu (Enter: the username): anonymous@example.edu
-CA certificate on the microSD card, .pem/.crt/.cer (Enter: none): /eduroam-ca.pem
+CA certificate: a .pem/.crt/.cer file on the microSD card, or paste the PEM text
+and an empty line (Enter: none): /eduroam-ca.pem
 joining eduroam ... (q: stop waiting)
 connected, 10.12.34.56
 ```
 
 - **Method**: PEAP and EAP-TTLS with MSCHAPv2 inside work by default (the server picks which). For TTLS with PAP inside, add `pap`: `wifi -e eduroam pap`. Certificate-only logins (EAP-TLS) are not supported.
-- **CA certificate**: your institution's eduroam / IT pages name or offer the CA that signed its RADIUS server certificate. Put it on the microSD card (PEM or DER) and give its path; it is stored with the settings, so the card is not needed later. Without one, the server is not checked and a fake access point with the same name could capture the password: the command warns about this. The server name in the certificate is not checked (the framework's supplicant cannot), only that the CA signed it; a private CA (as many institutions use) is therefore safer than a public one.
+- **CA certificate**: your institution's eduroam / IT pages name or offer the CA that signed its RADIUS server certificate. Put it on the microSD card (PEM or DER) and give its path, or paste the PEM text (`-----BEGIN CERTIFICATE-----` ...) followed by an empty line, e.g. over USB serial; it is stored with the settings, so the card is not needed later. A certificate that does not parse (cut short, damaged) is refused. Without one, the server is not checked and a fake access point with the same name could capture the password: the command warns about this. The server name in the certificate is not checked (the framework's supplicant cannot), only that the CA signed it; a private CA (as many institutions use) is therefore safer than a public one.
 - **Outer identity**: sent unencrypted before the TLS tunnel. Many institutions recommend `anonymous@<realm>`; Enter uses the username.
 - `wifi` shows the saved login (not the password), whether the server is checked and, when not connected, the last error. It is saved next to your other networks (see below).
 - Only 2.4 GHz access points can be used.
@@ -270,14 +271,14 @@ The device has one clipboard: touch selections and remote programs writing with 
 ## Reader (view)
 
 - Supports `.txt`, `.md`, `.epub`, `.cbz` and pictures (`.jpg`/`.png`/`.webp`; paging moves to the previous/next picture in the same directory), stored on the microSD card (FAT32) or on a saved SSH host; `.pdf` works only from an SSH host (the host renders it).
-  - `view`: a full-screen books screen: the recently read books first, then the books in the current directory (`/books` if you have not used `cd`, or the root if that does not exist). Tap one to read it (or use the arrows and Enter); folders open in place. Closing a book comes back to this screen; Close returns to the console.
+  - `view`: a full-screen books screen: the recently read books first, then the books in the current directory (`/books` if you have not used `cd`, or the root if that does not exist). Tap one to read it (or use the arrows and Enter); folders open in place. Hold a recently read book (or press `d`) to take it off the list: the file and its reading position stay. `Aa` opens the layout settings, rotation included. Closing a book comes back to this screen; Close returns to the console.
   - `view comics/`: lists a directory on the terminal instead; `view 3` then opens the 3rd entry.
   - `view novel.txt`: looks in the current directory first, then for `/books/novel.txt` and `/novel.txt`.
   - `view myserver:~/Books/`: lists a directory on the host `myserver` (a name saved with `host add`; jump hosts work as usual); `view myserver:~/Books/a.epub` opens a book there.
 - txt can be UTF-8, UTF-16 with a BOM, or GBK/GB18030 (detected automatically). Lines like "第一章……" or "第三回……" (Chinese chapter headings) are treated as chapter titles and start a new page; hard-wrapped English text such as Project Gutenberg books is reflowed.
 - Markdown headings, bold, lists, quotes and code blocks are laid out; other markup is removed. EPUB is read in spine order, keeping paragraphs and headings; images are skipped.
 - Fonts: efont for CJK, FreeSerif (proportional) for Latin text. 12 sizes from 16 to 44 pixels; line breaking follows Chinese punctuation rules, text is justified, and Chinese paragraphs are indented by two characters.
-- CBZ: JPEG/PNG/WebP pages in natural file-name order (`p2` before `p10`), scaled to full screen, contrast-stretched and dithered to 16 grays. Remote CBZ pages are fetched one at a time with `unzip -p` on the host (without unzip the whole file is downloaded, up to 6 MB). Progressive JPEG is not supported. WebP: lossy and lossless, transparency is shown on white; animated WebP is not supported.
+- CBZ: JPEG/PNG/WebP pages in natural file-name order (`p2` before `p10`), scaled to full screen, tone-mapped and dithered to 16 grays: a global contrast stretch mixed half and half with local contrast (CLAHE over tiles of about 128 px), so detail in shadows and bright skies stays visible while white paper stays white. The same applies to pictures, PDF pages, web pictures and the power-off cover. Remote CBZ pages are fetched one at a time with `unzip -p` on the host (without unzip the whole file is downloaded, up to 6 MB). Progressive JPEG is not supported. WebP: lossy and lossless, transparency is shown on white; animated WebP is not supported.
 - PDF: the host needs poppler (`pdfinfo`, `pdftoppm`; `poppler-utils` on Debian, `brew install poppler` on macOS). The host renders each page to a grayscale PNG at the screen size and sends it over; while you read a page, the next one is prefetched in the background.
 - Files are read into PSRAM in full; txt/md/epub are limited to 6 MB.
 
@@ -313,8 +314,8 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 | `r` | Flashing full refresh |
 | `q` or Esc | Quit |
 
-- **Menu** (bottom panel): title, current chapter, page number and percentage; a progress bar (tap to jump there; the small ticks mark chapter starts); buttons: previous chapter, contents, bookmark, bookmark list, next chapter, quit, recent books, `A-`/`A+`, `Aa` (layout settings), close.
-- **Layout settings**: font size, line spacing (1.2–2.0×), left/right margins, flashing full refresh interval (every 1/3/5/10/15/20/30 pages or never), tap mode. Changing a setting re-lays out the page immediately; the settings apply to all books.
+- **Menu** (bottom panel): title, current chapter, page number and percentage; a progress bar (tap to jump there; the small ticks mark chapter starts); buttons: previous chapter, contents, bookmark, bookmark list, next chapter, quit, recent books, `A-`/`A+`, `Aa` (layout settings), close. For pictures, CBZ and PDF: `Rotate` turns the screen by 90°.
+- **Layout settings**: font size, line spacing (1.2–2.0×), left/right margins, flashing full refresh interval (every 1/3/5/10/15/20/30 pages or never), tap mode, rotation. Changing a setting re-lays out the page immediately; the settings apply to all books. Rotation turns the screen by 90° each step and keeps it there (as the keyboard's rotation lock does: `rotate auto` follows the device's position again); inside the reader the screen does not follow the device's position by itself.
 - **Table of contents**: EPUB uses the book's own contents (EPUB 3 nav or EPUB 2 NCX); with fewer than 3 entries it falls back to headings and chapter lines from the text. txt uses the detected chapter lines, Markdown its headings.
 - **Bookmarks** are stored in the chip's internal flash (LittleFS). For text books they record byte offsets, so they still point to the same passage after changing the font size or orientation. The **reading position** and the 12 most recent books are kept in NVS.
 - **Layout and refresh**: the page at the current position is laid out at once; the page table is built in the background (done within a few seconds; until then the total page count is shown with a `~`). Text pages appear with a fast update and are redrawn in 16 grays after 2.5 s of quiet; a flashing full refresh at the configured interval removes ghosting.
@@ -346,7 +347,7 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 - `scp` runs `cat` over SSH (no sftp needed on the remote side) and works through jump hosts; remote paths starting with `~/` expand to the home directory. `scp -r` transfers directories as a tar stream (the remote side needs `tar`); macOS `._*` and `.DS_Store` files are not downloaded. Copies between two hosts pass through the device's memory (up to a few MB).
 - `wget` downloads to the card (https without certificate checks); `curl` is the same command.
 - `cp` with `host:path` on one side is the same as `scp`.
-- **Command history** (zsh-like): stored on the card in `/.pt_history`; the last 300 entries are loaded at boot. ↑/↓ search by the prefix already typed, Ctrl-R searches incrementally, and `!!`, `!n`, `!-n`, `!prefix` repeat a command. Commands starting with a space, `wifi` commands and `lock` lines with an extra argument are not recorded; consecutive duplicates are stored once. Without a card (or in the lite build) history is kept only in memory and is lost on restart.
+- **Command history** (zsh-like): stored on the card in `/.pt_history`; the last 300 entries are loaded at boot. ↑/↓ search by the prefix already typed, Ctrl-R searches incrementally, and `!!`, `!n`, `!-n`, `!prefix` repeat a command. Commands starting with a space, `wifi <ssid> <password>` lines and `lock` lines with an extra argument are not recorded (passwords asked for at a prompt are never part of the line); consecutive duplicates are stored once. Without a card (or in the lite build) history is kept only in memory and is lost on restart.
 
 ## Power button, power off and cover
 
