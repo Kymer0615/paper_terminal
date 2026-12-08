@@ -134,6 +134,7 @@ known                              trusted host keys
 forget <host:port>                 forget a host key (after the server's key really changed)
 font [8|10|12|14|16|+|-]           terminal font size (cell width in px; lite: 12|16)
 rotate [auto|lock|0|90|180|270]    screen rotation (auto = follow the IMU); shows the IMU reading
+standby [now | off | <minutes>]   sleep after that long without input (default 10); a touch wakes it
 bell [on|off]                      beep on the terminal bell (^G), default on
 epd [4..40]                        e-ink frame period in ms (default 15): longer = cleaner, shorter = faster
 history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: search, !! !n !-n !abc)
@@ -351,6 +352,8 @@ In the settings, taps can be changed to "all forward" or "right side = back" (le
 
 ## Power button, power off and cover
 
+- **Power saving** (automatic): one second after the last input, SSH output or screen update the CPU drops from 240 to 80 MHz and the main loop polls every 25 ms instead of every 1 ms; any touch or key brings full speed back at once. Without an SSH session and without input for 10 s, WiFi uses the deeper modem sleep (it wakes every few beacons). `status` shows the CPU clock and the share of time spent at 80 MHz.
+- **Standby**: after 10 minutes without input (`standby <minutes>` changes it, `standby off` disables it, `standby now` enters it at once) WiFi is switched off and the chip goes into light sleep; the screen keeps what it showed and the status bar says `standby`. Touching the screen wakes it (that touch types nothing) and WiFi reconnects within a few seconds. No standby while an SSH session is open, a command or full-screen page (reader, browser, pomodoro page, scp, ...) is running, the pomodoro timer is counting, or a computer is connected over USB.
 - `poweroff` (or `shutdown`, `off`): shows the cover, then cuts the battery power. On USB power the board cannot switch off, so it goes into deep-sleep standby with the cover left on screen; press the power button to start again.
 - **The power button switches on and off**: software cannot read the PaperS3's power button, and pressing it while running cuts power and resets the whole device. The firmware keeps a "running" mark in NVS; if the mark is still set at boot and the reset was a power-on reset, this is taken as a power button press: the cover is shown and the device switches off. Side effect: the first start after the battery ran flat first completes this "power off", so press the power button once more. `status` shows the reason for the last boot under "last boot".
 - `cover <picture>` or `cover myserver:~/pic.jpg`: sets the power-off cover (JPEG/PNG/WebP, orientation chosen from the picture's shape). It is stored in the chip's flash (LittleFS), so no SD card is needed; plain `cover` previews what power-off will show (any key closes it) and then says where it comes from, `cover off` restores the default text card. The e-ink screen keeps the picture after power is cut.

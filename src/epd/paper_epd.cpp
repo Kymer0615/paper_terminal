@@ -980,6 +980,7 @@ __asm__ __volatile(
       if (!got && !remain) {  // idle for power_hold: switch the panel supply off
         bus->powerControl(false);
         powered = false;
+        me->_powered = false;
         continue;
       }
       if (got) {
@@ -1063,6 +1064,7 @@ __asm__ __volatile(
 
       bus->powerControl(true);
       powered = true;
+      me->_powered = true;
 
       uint32_t frame_start = lgfx::micros();
       uint32_t rows = 0;

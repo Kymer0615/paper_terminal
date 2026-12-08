@@ -247,7 +247,7 @@ bool Console::confirm(const char* question) {
 void Console::poll() {
   int st = WiFi.status() == WL_CONNECTED ? 1 : 0;
   if (st != wifi_state_) {
-    if (wifi_state_ != -1 && !ssh_->is_open()) {
+    if (wifi_state_ != -1 && !ssh_->is_open() && (int32_t)(millis() - wifi_quiet_until_) >= 0) {
       // Announce on its own line, then restore the prompt and the half-typed command.
       vt_->print("\r\x1b[K");
       if (st) vt_->printf("[wifi] connected: %s (%s)\r\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
@@ -489,6 +489,7 @@ void Console::run(const String& line) {
 #endif
   else if (cmd == "font") cmd_font(a);
   else if (cmd == "rotate" || cmd == "rot") cmd_rotate(a);
+  else if (cmd == "standby") cmd_standby(a);
   else if (cmd == "bell") cmd_bell(a);
   else if (cmd == "epd") cmd_epd(a);
   else if (cmd == "tz") cmd_tz(a);
@@ -603,6 +604,7 @@ void Console::cmd_help() {
   vt_->printf("%sterminal font size (cell width in px)\r\n", fs.c_str());
   vt_->print(
       "  rotate [auto|lock|0|90|180|270]  screen rotation (auto = follow the IMU)\r\n"
+      "  standby [now | off | <minutes>]  sleep after that long without input (default 10)\r\n"
       "  bell [on|off]                 beep on the terminal bell (^G)\r\n"
       "  epd [period ms]               e-ink frame period: longer = cleaner, shorter = faster\r\n"
       "  tz [city | detect | utc]      time zone: interactive search, e.g. tz london / tz 上海\r\n"
@@ -851,6 +853,7 @@ void Console::cmd_status() {
   vt_->printf("heap %u internal, %u psram free\r\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   vt_->printf("last boot: %s\r\n", store::last_boot().c_str());
+  vt_->printf("%s\r\n", power_info().c_str());
   if (disp_) vt_->printf("font %s, rotation %s\r\n", disp_->font_info().c_str(), disp_->rotation_info().c_str());
   String fp = sshkey::fingerprint();
   vt_->printf("device key %s\r\n", fp.length() ? fp.c_str() : "(none: run keygen)");
@@ -1075,6 +1078,34 @@ void Console::cmd_font(const std::vector<String>& a) {
     if (!ok) vt_->printf("sizes: %s (cell width), or + / -\r\n", font_sizes(" ").c_str());
   }
   vt_->printf("font %s\r\n", disp_->font_info().c_str());
+}
+
+// Standby: WiFi off and the chip in light sleep, the screen as it was; a touch wakes it. Not with
+// an SSH session open, a command or full-screen page running, the pomodoro timer counting or a
+// computer on the USB port (the main loop decides; "now" skips the last check).
+void Console::cmd_standby(const std::vector<String>& a) {
+  if (!disp_ || !disp_->standby) return;
+  if (a.size() > 1) {
+    const String& v = a[1];
+    int m = v == "now" ? -1 : v == "off" || v == "0" ? 0 : v.toInt();
+    if (m == 0 && v != "off" && v != "0") m = -3;  // not a number
+    if (m < -1 || m > 1440) {
+      vt_->print("standby now | off | <minutes, 1-1440>\r\n");
+      return;
+    }
+    if (m == -1) {
+      vt_->print("standby: touch the screen to wake up\r\n");
+      pump();
+      disp_->standby(-1);
+      vt_->print("awake\r\n");
+      return;
+    }
+    disp_->standby(m);
+  }
+  int m = disp_->standby(-2);
+  if (m) vt_->printf("standby after %d min without input (not with an SSH session, a command running, the pomodoro\r\n"
+                     "timer counting or a computer on USB); touch the screen to wake up\r\n", m);
+  else vt_->print("standby off\r\n");
 }
 
 void Console::cmd_rotate(const std::vector<String>& a) {
@@ -1368,7 +1399,7 @@ void Console::cmd_view(const std::vector<String>& a) {
 // The same flags as Console::run() and cmd_help().
 static const char* const kCommands[] = {
     "help", "wifi", "scan", "status", "keygen", "pubkey", "hosts", "host", "ssh", "known", "forget",
-    "font", "rotate", "bell", "epd", "tz", "date", "statusbar", "history", "poweroff", "clear", "refresh", "reboot",
+    "font", "rotate", "standby", "bell", "epd", "tz", "date", "statusbar", "history", "poweroff", "clear", "refresh", "reboot",
 #if PT_BBQ20KBD
     "keymap", "kbd",
 #endif
@@ -1510,6 +1541,8 @@ void Console::complete() {
       else from_history();
     } else if (pos == 1 && cmd == "rotate") {
       keywords("auto lock 0 90 180 270");
+    } else if (pos == 1 && cmd == "standby") {
+      keywords("now off 5 10 30");
     } else if (pos == 1 && (cmd == "bell" || cmd == "statusbar" || cmd == "mirror")) {
       keywords("on off");
     } else if (pos == 1 && cmd == "font") {

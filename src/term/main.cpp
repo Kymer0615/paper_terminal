@@ -7,6 +7,9 @@
 
 #include <M5Unified.h>
 #include <WiFi.h>
+#include <driver/gpio.h>
+#include <esp_sleep.h>
+#include <esp_wifi.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/platform.h>
 #include <libssh_esp32.h>
@@ -401,12 +404,15 @@ static bool statusbar_hook(int on) {
 
 #if PT_LOCK
 static void run_lock();
+static int standby_hook(int minutes);
 static const DisplayHooks g_display_hooks = {&font_info, &step_font, &rotation_info, &set_rotation, &relayout,
                                              &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook,
-                                             &run_lock};
+                                             &standby_hook, &run_lock};
 #else
+static int standby_hook(int minutes);
 static const DisplayHooks g_display_hooks = {&font_info, &step_font, &rotation_info, &set_rotation, &relayout,
-                                             &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook};
+                                             &bell_hook, &epd_period_hook, &fullscreen_hook, &statusbar_hook,
+                                             &standby_hook};
 #endif
 
 // Gravity -> orientation, with hysteresis: the in-plane component must clearly point one way, the
@@ -542,6 +548,128 @@ static void run_lock() {
 }
 #endif  // PT_LOCK
 
+// ---------------------------------------------------------------------------
+// Power saving. The framework is built without automatic frequency scaling or light sleep
+// (CONFIG_PM_ENABLE), so this is done by hand:
+// - busy (input, SSH output, drawing, a waveform on the panel) within the last second: the loop
+//   runs every 1 ms at 240 MHz; otherwise every 25 ms at 80 MHz;
+// - WiFi: modem sleep that wakes only every few beacons (WIFI_PS_MAX_MODEM) unless an SSH session
+//   is open or there was input within 10 s;
+// - standby after store::standby_min() minutes without input: WiFi off, the chip in light sleep,
+//   the screen as it was ("standby" in the status bar); the touch controller's interrupt line
+//   (GPIO48, low while a finger is down) wakes it. Never with an SSH session open, the pomodoro
+//   timer counting or a computer on the USB port; commands and full-screen pages run inside the
+//   loop, so they are never interrupted by it.
+
+static constexpr gpio_num_t TOUCH_INT = GPIO_NUM_48;
+static uint32_t g_input_ms = 0;  // last key or touch
+static uint32_t g_busy_ms = 0;   // last anything that wants the fast loop
+static bool g_fast = true;
+static int g_standby_min = 10;
+static int g_wifi_ps = -1;
+
+static uint32_t g_slow_ms = 0, g_slow_since = 0;  // time at 80 MHz (for status)
+static uint32_t g_standbys = 0;
+
+static void cpu_fast(bool fast) {
+  if (fast == g_fast) return;
+  g_fast = fast;
+  if (fast) g_slow_ms += millis() - g_slow_since;
+  else g_slow_since = millis();
+  setCpuFrequencyMhz(fast ? 240 : 80);
+}
+
+namespace term {
+String power_info() {
+  uint32_t slow = g_slow_ms + (g_fast ? 0 : millis() - g_slow_since);
+  char b[160];
+  snprintf(b, sizeof(b), "cpu %u MHz now, at 80 MHz %u%% of the time since boot; standby %u time%s since boot",
+           (unsigned)getCpuFrequencyMhz(), (unsigned)(millis() ? (uint64_t)slow * 100 / millis() : 0),
+           (unsigned)g_standbys, g_standbys == 1 ? "" : "s");
+  return b;
+}
+}  // namespace term
+
+static void wifi_power(bool responsive) {
+  if (WiFi.getMode() == WIFI_OFF) { g_wifi_ps = -1; return; }
+  int ps = responsive ? WIFI_PS_MIN_MODEM : WIFI_PS_MAX_MODEM;
+  if (ps == g_wifi_ps) return;
+  if (esp_wifi_set_ps((wifi_ps_type_t)ps) == ESP_OK) g_wifi_ps = ps;
+}
+
+static bool standby_blocked() {
+  if (g_ssh.is_open() || hw_keyboard()) return true;  // a BBQ20KBD key could not wake it
+#if PT_POMODORO
+  if (pomo::phase() != pomo::IDLE && !pomo::paused()) return true;
+#endif
+  return false;
+}
+
+static void standby() {
+  usb_printf("[power] standby\r\n");
+  ++g_standbys;
+  cpu_fast(true);
+  g_bar.set_standby(true);
+  g_bar.tick(String());
+  g_view.flush();
+  // The screen settles, then the panel supply goes off (2 s after the last frame): its timer
+  // does not run while the chip sleeps.
+  for (uint32_t t0 = millis(); (g_epd.working() || g_epd.powered()) && millis() - t0 < 10000;) vTaskDelay(pdMS_TO_TICKS(20));
+  const bool wifi = WiFi.getMode() != WIFI_OFF;
+  g_console.quiet_wifi(30000);
+  if (wifi) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  g_wifi_ps = -1;
+  // Asleep until a finger is on the glass (the controller pulls its INT line low).
+  for (;;) {
+    gpio_wakeup_enable(TOUCH_INT, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    Serial.flush();
+    esp_light_sleep_start();
+    gpio_wakeup_disable(TOUCH_INT);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) break;
+  }
+  usb_printf("[power] awake\r\n");
+  // The waking touch types nothing: wait until the finger is lifted (at most 3 s).
+  for (uint32_t t0 = millis(); millis() - t0 < 3000;) {
+    M5.update();
+    if (M5.Touch.getCount() == 0 && millis() - t0 > 60) break;
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  M5.update();
+  g_bar.set_standby(false);
+  g_bar.tick(String());
+  if (wifi) wifi_join();
+  g_input_ms = g_busy_ms = millis();
+}
+
+// The DisplayHooks entry: -1 now, 0 never, n minutes; -2 only asks.
+static int standby_hook(int minutes) {
+  if (minutes == -1) {
+    standby();
+  } else if (minutes >= 0) {
+    g_standby_min = minutes;
+    store::set_standby_min(minutes);
+  }
+  return g_standby_min;
+}
+
+// Once per loop: the CPU clock, WiFi power save and standby. Returns the delay before the next turn.
+static TickType_t power_tick(bool busy) {
+  const uint32_t now = millis();
+  if (busy || g_epd.working()) g_busy_ms = now;
+  const bool idle = now - g_busy_ms > 1000;
+  cpu_fast(!idle);
+  wifi_power(g_ssh.is_open() || now - g_input_ms < 10000);
+  if (g_standby_min > 0 && idle && now - g_input_ms >= (uint32_t)g_standby_min * 60000u && !standby_blocked() &&
+      !HWCDC::isPlugged())
+    standby();
+  return idle ? pdMS_TO_TICKS(25) : 1;
+}
+
 static void ui_task(void*) {
   // Power button pressed while running (see setup): power off from here, not from setup(). The
   // "cover auto" refresh needs SSH, whose key exchange overflows the 8 KB setup/loop task stack.
@@ -591,6 +719,10 @@ static void ui_task(void*) {
       g_view.clean_refresh();
     }
 #endif
+    if (nk > 0 || M5.Touch.getCount() > 0) {  // input: full speed before handling it
+      g_input_ms = g_busy_ms = millis();
+      cpu_fast(true);
+    }
     poll_imu();
     wifi_poll();  // another saved network when the one tried is not around
 #if PT_POMODORO
@@ -646,7 +778,7 @@ static void ui_task(void*) {
       g_shot_requested = false;
       send_screenshot();
     }
-    vTaskDelay(1);
+    vTaskDelay(power_tick(ssh_bytes > 0 || g_vt.cells_drawn > 0));
   }
 }
 
@@ -723,6 +855,7 @@ void setup() {
     g_font = font_index_for_width(store::font_width(12));
     if (g_font < 0) g_font = std::max(0, font_index_for_width(12));
     g_rot_setting = store::rotation();
+    g_standby_min = store::standby_min();
     if (g_rot_setting > 3) g_rot_setting = -1;
     g_view.begin(&g_epd, all[g_font]);
   }

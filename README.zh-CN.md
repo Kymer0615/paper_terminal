@@ -132,6 +132,7 @@ known                              trusted host keys
 forget <host:port>                 forget a host key (after the server's key really changed)
 font [8|10|12|14|16|+|-]           terminal font size (cell width in px; lite: 12|16)
 rotate [auto|lock|0|90|180|270]    screen rotation (auto = follow the IMU); shows the IMU reading
+standby [now | off | <minutes>]   sleep after that long without input (default 10); a touch wakes it
 bell [on|off]                      beep on the terminal bell (^G), default on
 epd [4..40]                        e-ink frame period in ms (default 15): longer = cleaner, shorter = faster
 history [n | -c]                   past commands (Up/Down: by prefix, Ctrl-R: search, !! !n !-n !abc)
@@ -346,6 +347,8 @@ date               当前日期、时间和时区
 
 ## 电源键、关机和封面
 
+- **省电**（自动）：最后一次输入、SSH 输出或屏幕更新 1 秒后，CPU 从 240 MHz 降到 80 MHz，主循环从每 1 ms 改成每 25 ms 查看一次；一有触摸或按键立刻恢复全速。没有 SSH 会话且 10 秒没有输入时，WiFi 改用更深的 modem sleep（隔几个 beacon 才醒一次）。`status` 会显示 CPU 频率和处在 80 MHz 的时间比例。
+- **待机**：10 分钟没有输入（`standby <分钟>` 修改，`standby off` 关闭，`standby now` 立即待机）就关掉 WiFi，芯片进入浅睡眠；屏幕保持原来的内容，状态栏显示 `standby`。碰一下屏幕就醒（这一下不会被当成按键），WiFi 几秒内重新连上。有 SSH 会话、正在运行命令或全屏页面（阅读器、浏览器、番茄钟页面、scp 等）、番茄钟正在计时、或者 USB 连着电脑时不会待机。
 - `poweroff`（或 `shutdown`、`off`）：先显示封面，再切断电池电源；插着 USB 时板子关不掉，就进深度睡眠待机，封面留在屏幕上，再按电源键开机。
 - **电源键 = 开关机**：PaperS3 的电源键软件读不到，运行中按下会让整机断电重启。固件在 NVS 里记一个“运行中”标记，开机时发现标记还在、而且是上电复位，就当作按了电源键：显示封面后关机。副作用：电池耗尽后第一次开机会先完成这次“关机”，需要再按一次电源键。`status` 的 “last boot” 显示上次开机的原因。
 - `cover <图片>` 或 `cover myserver:~/pic.jpg`：设置关机封面（JPEG/PNG/WebP，按图片横竖自动选方向），存在芯片闪存里（LittleFS），不需要 SD 卡；只输入 `cover` 会预览关机时显示的画面（按任意键关闭），然后说明来源；`cover off` 恢复默认的文字卡片。墨水屏断电后画面一直保留。

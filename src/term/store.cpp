@@ -211,6 +211,8 @@ bool bell() { return prefs.getBool("bell", true); }
 void set_bell(bool on) { prefs.putBool("bell", on); }
 int rotation() { return prefs.getChar("rot", -1); }
 void set_rotation(int r) { prefs.putChar("rot", (int8_t)r); }
+int standby_min() { return prefs.getShort("standby", 10); }
+void set_standby_min(int m) { prefs.putShort("standby", (int16_t)m); }
 
 // "bk" + FNV-1a of the book's id: 10 characters.
 static String book_key(const String& book) {

@@ -79,6 +79,8 @@ bool bell();  // beep on BEL, default on
 void set_bell(bool on);
 int rotation();
 void set_rotation(int r);
+int standby_min();  // minutes without input before standby, 0 = never (default 10)
+void set_standby_min(int m);
 
 // E-book viewer: reading position per book (keyed by a hash of "sd:/path" or "host:path", as
 // NVS keys are at most 15 characters) and the text size index.

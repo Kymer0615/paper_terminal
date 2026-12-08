@@ -31,7 +31,7 @@ static String pomo_text() {
 }
 
 String StatusBar::signature() const {
-  return pomo_text() + "|" + clock_text() + "|" + session_ + "|" + String(wifi_bars()) + "|" + String(battery_) + (charging_ ? "c" : "");
+  return pomo_text() + "|" + (standby_ ? String("standby") : clock_text()) + "|" + session_ + "|" + String(wifi_bars()) + "|" + String(battery_) + (charging_ ? "c" : "");
 }
 
 void StatusBar::tick(const String& session) {
@@ -58,7 +58,7 @@ void StatusBar::draw() {
   c.setTextDatum(textdatum_t::middle_left);
   int cy = H / 2 - 1;
   // left: clock, then the session
-  String clk = clock_text();
+  String clk = standby_ ? String("standby") : clock_text();
   c.drawString(clk.c_str(), 8, cy);
   int x = 8 + c.textWidth(clk.c_str()) + 14;
   c.setFont(&fonts::FreeSans9pt7b);

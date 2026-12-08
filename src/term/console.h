@@ -21,6 +21,9 @@ class Keymap;
 #endif
 
 // Display settings the console can change (implemented in main.cpp).
+// "cpu ... MHz now, ...": the power-saving state (main.cpp).
+String power_info();
+
 struct DisplayHooks {
   String (*font_info)();        // e.g. "12x24 (80x22)"
   bool (*set_font)(int step, int cell_w);  // step -1/+1, or cell_w > 0 for an exact size
@@ -33,6 +36,8 @@ struct DisplayHooks {
   // them while on. Afterwards, redraw() repaints it.
   void (*fullscreen)(bool on);
   bool (*statusbar)(int on);    // status bar: 1 on, 0 off, -1 query; returns the state
+  // Standby: -1 now, 0 never, n > 0 after n idle minutes; -2 only queries. Returns the minutes.
+  int (*standby)(int minutes);
 #if PT_LOCK
   void (*lock_now)();           // shows the lock screen; returns once the passcode was entered
 #endif
@@ -53,6 +58,8 @@ class Console : public SshUi {
   void prompt();
   void feed(const char* data, size_t len);  // keystrokes while no session is open
   void poll();                              // background status (WiFi changes)
+  // No [wifi] connected/disconnected lines for a while (standby turns WiFi off and on).
+  void quiet_wifi(uint32_t ms) { wifi_quiet_until_ = millis() + ms; }
   void pump();                              // render + push the screen (while blocking)
 #if PT_LOCK
   // Runs a command as if typed (the Fn page's Lock key), keeping the half-typed line.
@@ -84,6 +91,7 @@ class Console : public SshUi {
   void cmd_keymap(const std::vector<String>& a);
 #endif
   void cmd_font(const std::vector<String>& a);
+  void cmd_standby(const std::vector<String>& a);
   void cmd_rotate(const std::vector<String>& a);
   void cmd_bell(const std::vector<String>& a);
   void cmd_epd(const std::vector<String>& a);
@@ -202,6 +210,7 @@ class Console : public SshUi {
   void cmd_history(const std::vector<String>& a);
   int esc_ = 0;  // escape-sequence parser state
   int wifi_state_ = -1;
+  uint32_t wifi_quiet_until_ = 0;
   std::vector<String> view_list_;  // last "view" listing, for "view <number>"
   bool view_opened_ = false;       // the last "view <book>" showed it (else it printed why not)
 };

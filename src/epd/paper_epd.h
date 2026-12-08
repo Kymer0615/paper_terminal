@@ -88,6 +88,10 @@ namespace lgfx
 
     void waitDisplay(void) override;
     bool displayBusy(void) override;
+    /// A waveform is running or an update is waiting for the panel task.
+    bool working(void) const { return _display_busy || __atomic_load_n(&_queued, __ATOMIC_ACQUIRE) != 0; }
+    /// The panel supply is on (it stays on for 2 s after the last frame).
+    bool powered(void) const { return _powered; }
     color_depth_t setColorDepth(color_depth_t depth) override;
 
     void setInvert(bool invert) override;
@@ -151,6 +155,7 @@ namespace lgfx
     uint8_t _lut_offset_table[6] = { 0, };
     uint8_t _lut_remain_table[6] = { 0, };
     volatile bool _display_busy = false;
+    volatile bool _powered = false;
     int _queued = 0;  // updates handed to the queue but not yet taken by the task (atomic)
   };
 

@@ -22,6 +22,8 @@ class StatusBar {
   // Call often; `session` is the SSH host ("" = local console). Redraws when needed.
   void tick(const String& session);
   void draw();  // now (after the screen was cleared / re-laid out)
+  // Standby: "standby" where the clock is (the clock would stand still).
+  void set_standby(bool on) { standby_ = on; }
 
  private:
   View* view_ = nullptr;
@@ -31,6 +33,7 @@ class StatusBar {
   uint32_t next_poll_ = 0;
   int battery_ = -1;
   bool charging_ = false;
+  bool standby_ = false;
   String signature() const;
 };
 
